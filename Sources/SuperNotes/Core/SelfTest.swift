@@ -407,18 +407,6 @@ enum SelfTest {
                 f.resolved(DateSpec(kind: .phrase, phrase: "amanhã às 9h, me avisa 15 minutos antes")),
                 "2026-03-11 09:00")
 
-        // F4: o modelo escreve texto de "não sei" em vez de null. Sem filtro,
-        // isso vira o LOCATION: do evento no Calendário e no .ics.
-        r.isTrue("F4 · 'nao especificado' é placeholder",
-                 IntentPlaceholders.contains("nao especificado"))
-        r.isTrue("F4 · 'n/a' é placeholder", IntentPlaceholders.contains("n/a"))
-        r.isTrue("F4 · 'none' é placeholder", IntentPlaceholders.contains("none"))
-        r.isTrue("F4 · 'a definir' é placeholder", IntentPlaceholders.contains("a definir"))
-        r.isFalse("F4 · 'sala de reuniões' NÃO é placeholder",
-                  IntentPlaceholders.contains("sala de reunioes"))
-        r.isFalse("F4 · 'consultório' NÃO é placeholder",
-                  IntentPlaceholders.contains("consultorio"))
-
         if let abs = f.parser.resolve(DateSpec(kind: .absolute, date: "2026-03-20")) {
             r.isTrue("absolute só data · isAllDay", abs.isAllDay)
             r.isFalse("absolute só data · hadExplicitTime", abs.hadExplicitTime)
@@ -711,5 +699,17 @@ enum SelfTest {
         r.equal("endereço longo é preservado",
                 sane("Av. Paulista 900, 12º andar"), "Av. Paulista 900, 12º andar")
         r.equal("espaços internos são normalizados", sane("Sala   3"), "Sala 3")
+
+        // O modelo escreve o texto de "não sei" em vez de devolver null. Sem
+        // filtro isso vira o LOCATION: do evento no Calendário e no .ics.
+        // As asserções passam pelo `sanitizeLocation` de verdade — checar só a
+        // pertinência ao Set provaria apenas que o Set contém o que ele contém.
+        r.isTrue("placeholder 'não especificado' é descartado", sane("não especificado") == nil)
+        r.isTrue("placeholder 'N/A' é descartado (caixa alta)", sane("N/A") == nil)
+        r.isTrue("placeholder 'None.' é descartado (com pontuação)", sane("None.") == nil)
+        r.isTrue("placeholder 'a definir' é descartado", sane("a definir") == nil)
+        r.equal("'Sala de reuniões' NÃO é placeholder",
+                sane("Sala de reuniões"), "Sala de reuniões")
+        r.equal("'Consultório' NÃO é placeholder", sane("Consultório"), "Consultório")
     }
 }

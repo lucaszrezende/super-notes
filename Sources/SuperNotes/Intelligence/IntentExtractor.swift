@@ -904,11 +904,3 @@ enum IntentText {
         return spec
     }
 }
-
-/// Ponte para o `SelfTest` conseguir verificar a lista de placeholders sem
-/// tornar `IntentText` internal.
-enum IntentPlaceholders {
-    static func contains(_ normalized: String) -> Bool {
-        IntentText.placeholderValues.contains(normalized)
-    }
-}

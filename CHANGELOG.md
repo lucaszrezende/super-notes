@@ -3,6 +3,22 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [1.0.4] — 2026-08-31
+
+### Corrigido
+- **Os lembretes não chegavam.** `UNUserNotificationCenter` exige que o app seja assinado
+  com um Team Identifier; uma build ad-hoc — que é o que sai até haver um Developer ID —
+  recebe `UNErrorDomain Code=1` e nunca entrega notificação. O app falhava calado
+  justamente na única coisa que promete fazer.
+
+### Adicionado
+- **Entrega dos lembretes dentro do app.** Quando o macOS recusa notificações, um painel
+  flutuante avisa na hora, com Concluir, Adiar 10 min e Abrir. Empilha até 4 avisos, não
+  ressuscita lembretes de dias atrás ao abrir o app, e respeita o horário silencioso.
+- Ajustes → Notificações explica a situação quando ela acontece, mostra quais caminhos de
+  entrega estão ativos e leva direto a conectar o Calendário — que dispara alarmes pelo
+  sistema e funciona mesmo com o Super Notes fechado.
+
 ## [1.0.3] — 2026-08-31
 
 ### Adicionado

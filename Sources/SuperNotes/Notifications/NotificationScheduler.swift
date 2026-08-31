@@ -21,6 +21,13 @@ final class NotificationScheduler: ObservableObject {
 
     @Published private(set) var authState: TargetAuthState = .notDetermined
 
+    /// true quando o macOS recusa notificações a este app. Acontece com build
+    /// assinada ad-hoc: `UNUserNotificationCenter` exige Team Identifier e
+    /// devolve `UNErrorDomain Code=1`. Não há como contornar em código — só com
+    /// um Developer ID. A UI usa isto para explicar em vez de falhar calada.
+    @Published private(set) var systemDeliveryUnavailable = false
+    @Published private(set) var unavailableReason: String?
+
     var onAction: ((UUID, String) -> Void)? {
         didSet { delegate.onAction = onAction }
     }
@@ -59,7 +66,17 @@ final class NotificationScheduler: ObservableObject {
             let granted = try await center.requestAuthorization(options: [.alert, .sound, .badge])
             if !granted { Log.warn("usuário negou notificações", category: "notify") }
         } catch {
-            Log.error(error, context: "pedindo permissão de notificações", category: "notify")
+            let ns = error as NSError
+            if ns.domain == "UNErrorDomain" && ns.code == 1 {
+                // Não é erro do usuário nem bug: é o macOS recusando o app.
+                systemDeliveryUnavailable = true
+                unavailableReason = "O macOS só entrega notificações para apps assinados "
+                    + "com um certificado de desenvolvedor. Esta build é assinada ad-hoc."
+                Log.warn("notificações do sistema indisponíveis (build ad-hoc) — "
+                         + "usando entrega dentro do app", category: "notify")
+            } else {
+                Log.error(error, context: "pedindo permissão de notificações", category: "notify")
+            }
         }
         await refreshAuthState()
     }

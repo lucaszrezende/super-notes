@@ -22,6 +22,7 @@ final class AppEnvironment: ObservableObject {
     let summarizer: Summarizer
     let voiceCommands: VoiceCommandRouter
     let notifications: NotificationScheduler
+    let fallbackDelivery: FallbackReminderDelivery
     let sync: SyncCoordinator
     let exporter: Exporter
     let digest: DigestScheduler
@@ -56,6 +57,9 @@ final class AppEnvironment: ObservableObject {
         let summarizer = Summarizer(llm: llm, settings: settingsStore)
         let voiceCommands = VoiceCommandRouter(llm: llm, settings: settingsStore)
         let notifications = NotificationScheduler(settings: settingsStore)
+        let fallbackDelivery = FallbackReminderDelivery(
+            store: noteStore, settings: settingsStore, scheduler: notifications
+        )
         let sync = SyncCoordinator(settings: settingsStore, store: noteStore)
         let exporter = Exporter(store: noteStore, settings: settingsStore)
         let digest = DigestScheduler(
@@ -90,6 +94,7 @@ final class AppEnvironment: ObservableObject {
         self.summarizer = summarizer
         self.voiceCommands = voiceCommands
         self.notifications = notifications
+        self.fallbackDelivery = fallbackDelivery
         self.sync = sync
         self.exporter = exporter
         self.digest = digest
@@ -128,6 +133,16 @@ final class AppEnvironment: ObservableObject {
         await semanticIndex.load(notes: noteStore.notes)
         await notifications.bootstrap()
         await notifications.rescheduleAll(for: noteStore.notes)
+
+        // Se o macOS recusou notificações a este app, os lembretes ainda
+        // precisam chegar: a entrega alternativa alerta dentro do próprio app.
+        if notifications.systemDeliveryUnavailable {
+            fallbackDelivery.onAction = { [weak self] id, action in
+                self?.notifications.onAction?(id, action)
+            }
+            fallbackDelivery.primeAsSeen()
+            fallbackDelivery.start()
+        }
         digest.start()
         installHotkeys()
         if settingsStore.settings.checkForUpdates {

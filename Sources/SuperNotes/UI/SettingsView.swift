@@ -1296,6 +1296,39 @@ private struct NotificationsSettingsTab: View {
 
     var body: some View {
         SettingsScroll {
+            // Quando o macOS recusa notificações (build ad-hoc), o usuário
+            // precisa saber por quê e o que fazer — senão parece bug do app.
+            if notifications.systemDeliveryUnavailable {
+                SectionCard("Notificações do sistema indisponíveis", systemImage: "exclamationmark.triangle.fill") {
+                    VStack(alignment: .leading, spacing: Theme.spacingS) {
+                        Text(notifications.unavailableReason
+                             ?? "O macOS não está entregando notificações para este app.")
+                            .font(Theme.bodyFont)
+                        Text("Seus lembretes continuam chegando de duas formas:")
+                            .font(Theme.captionFont)
+                            .foregroundStyle(.secondary)
+                        Label("Dentro do Super Notes, enquanto ele estiver aberto",
+                              systemImage: env.fallbackDelivery.isActive ? "checkmark.circle.fill" : "circle")
+                            .font(Theme.captionFont)
+                            .foregroundStyle(env.fallbackDelivery.isActive ? .green : .secondary)
+                        Label("Pelo Calendário ou Lembretes da Apple, mesmo com o app fechado",
+                              systemImage: env.sync.targetStates[.appleCalendar]?.isUsable == true
+                                  || env.sync.targetStates[.appleReminders]?.isUsable == true
+                                  ? "checkmark.circle.fill" : "circle")
+                            .font(Theme.captionFont)
+                            .foregroundStyle(env.sync.targetStates[.appleCalendar]?.isUsable == true
+                                             || env.sync.targetStates[.appleReminders]?.isUsable == true
+                                             ? .green : .secondary)
+                        Button("Conectar o Calendário") { env.selectedSettingsTab = .integrations }
+                            .buttonStyle(.borderedProminent)
+                            .padding(.top, 2)
+                        Text("Para receber notificações do sistema, o app precisa ser assinado com um certificado Apple Developer.")
+                            .font(Theme.captionFont)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
             SectionCard("Notificações do sistema", systemImage: "bell.badge") {
                 HStack(alignment: .top, spacing: Theme.spacingM) {
                     VStack(alignment: .leading, spacing: 4) {

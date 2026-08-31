@@ -61,7 +61,7 @@ jobs:
           echo "warnings: $COUNT" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publicar artefato
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: SuperNotes-app-${{ github.sha }}
           path: .dist/Super Notes.app

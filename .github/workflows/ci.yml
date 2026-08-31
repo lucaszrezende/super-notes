@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['site/**', '**/*.md']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build & test (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Selecionar Xcode mais recente
+        run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer || true
+
+      - name: Versões
+        run: |
+          swift --version
+          sw_vers
+
+      - name: Cache do SwiftPM
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: ${{ runner.os }}-spm-${{ hashFiles('Package.swift', 'Package.resolved') }}
+          restore-keys: ${{ runner.os }}-spm-
+
+      - name: Compilar (debug)
+        run: swift build -v 2>&1 | tail -40
+
+      - name: Auto-testes
+        run: ./.build/debug/SuperNotes --self-test
+
+      - name: Compilar (release)
+        run: swift build -c release
+
+      - name: Montar o .app
+        run: ./scripts/build_app.sh
+
+      - name: Validar o bundle
+        run: |
+          plutil -lint ".dist/Super Notes.app/Contents/Info.plist"
+          codesign --verify --deep --strict ".dist/Super Notes.app"
+          test -f ".dist/Super Notes.app/Contents/Resources/AppIcon.icns"
+          echo "bundle OK"
+
+      - name: Contar warnings
+        run: |
+          COUNT=$(swift build -c release 2>&1 | grep -c "warning:" || true)
+          echo "warnings: $COUNT" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publicar artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: SuperNotes-app-${{ github.sha }}
+          path: .dist/Super Notes.app
+          retention-days: 14

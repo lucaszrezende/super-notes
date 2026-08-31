@@ -1,0 +1,7 @@
+f1	reminder	dentista	quinta 15:00	alarme 30
+f2	event	reunião João	amanhã 10:00 60min	local sala
+f3	list	mercado	sem data	4 itens
+f4	reminder	remédio	diário 08:00	recorrente
+f5	note	transcrição local	sem data	nota
+f6	comando	queryAgenda	amanhã	não cria nota
+f7	reminder	contador	+2h	relativo

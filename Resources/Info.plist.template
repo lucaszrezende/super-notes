@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>pt_BR</string>
+    <key>CFBundleExecutable</key>
+    <string>SuperNotes</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleIdentifier</key>
+    <string>__BUNDLE_ID__</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Super Notes</string>
+    <key>CFBundleDisplayName</key>
+    <string>Super Notes</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>__VERSION__</string>
+    <key>CFBundleVersion</key>
+    <string>__BUILD__</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.productivity</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSSupportsAutomaticTermination</key>
+    <false/>
+    <key>NSSupportsSuddenTermination</key>
+    <false/>
+    <key>NSHumanReadableCopyright</key>
+    <string>© 2026 Lucas Rezende. MIT License.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>O Super Notes usa o microfone para gravar o que você fala e transcrever localmente no seu Mac. O áudio nunca sai do dispositivo.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Usado apenas se você escolher o reconhecimento de fala da Apple como alternativa ao Whisper local.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>O Super Notes cria os seus lembretes diretamente no Calendário da Apple.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>O Super Notes cria, atualiza e lê os seus eventos para montar a agenda e o resumo do dia.</string>
+    <key>NSRemindersUsageDescription</key>
+    <string>O Super Notes cria as suas tarefas no app Lembretes.</string>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>O Super Notes cria, atualiza e lê as suas tarefas no app Lembretes.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Usado para capturar o texto selecionado no app em primeiro plano quando você aciona a captura de texto.</string>
+    <key>LSUIElement</key>
+    <false/>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+</dict>
+</plist>

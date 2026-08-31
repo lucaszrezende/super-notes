@@ -1,0 +1,21 @@
+name: Sugerir um recurso
+description: Uma ideia para o Super Notes
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Que problema isso resolve
+      description: Descreva a situação real, não só a solução que você imaginou.
+    validations: { required: true }
+  - type: textarea
+    id: idea
+    attributes:
+      label: Como você imagina que funcionaria
+    validations: { required: true }
+  - type: checkboxes
+    id: local
+    attributes:
+      label: Compatibilidade com o projeto
+      options:
+        - label: Isso pode funcionar sem enviar dados para fora do Mac

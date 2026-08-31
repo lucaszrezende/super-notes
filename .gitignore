@@ -1,0 +1,10 @@
+.build/
+.dist/
+*.app
+.DS_Store
+Package.resolved
+.dist/
+site/.DS_Store
+release-notes.md
+*.dmg
+*.zip

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacidade — Super Notes</title>
+<link rel="icon" href="favicon.png" type="image/png">
+<style>
+:root{--bg:#fff;--fg:#12121a;--fg-dim:#5a5a72;--line:#e6e6f0;--brand:#5c4fef;--soft:#f6f6fa}
+@media(prefers-color-scheme:dark){:root{--bg:#0c0c12;--fg:#f0f0f6;--fg-dim:#9a9ab0;--line:#25252f;--brand:#8b7fff;--soft:#12121b}}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--fg);font:400 16px/1.7 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:720px;margin:0 auto;padding:56px 24px 90px}
+a{color:var(--brand)}
+h1{font-size:34px;letter-spacing:-.025em;margin-bottom:8px}
+h2{font-size:20px;margin:38px 0 12px;letter-spacing:-.015em}
+p,li{color:var(--fg-dim);margin-bottom:12px}
+ul{padding-left:22px}
+.date{font-size:14px;color:var(--fg-dim);margin-bottom:30px}
+.box{background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:20px;margin:26px 0}
+.box p{margin:0;color:var(--fg)}
+code{background:var(--soft);padding:2px 6px;border-radius:5px;font-size:14px;font-family:ui-monospace,Menlo,monospace}
+.back{display:inline-block;margin-bottom:28px;font-size:14px}
+table{width:100%;border-collapse:collapse;margin:16px 0;font-size:14.5px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line)}
+th{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--fg-dim)}
+</style>
+</head>
+<body><div class="wrap">
+<a class="back" href="index.html">← Super Notes</a>
+<h1>Política de Privacidade</h1>
+<p class="date">Última atualização: 31 de agosto de 2026 · Super Notes 1.0</p>
+
+<div class="box"><p><strong>Resumo:</strong> o Super Notes não coleta nada. Não existe servidor nosso, não existe conta,
+não existe telemetria. Áudio, transcrições e notas ficam apenas no seu Mac.</p></div>
+
+<h2>1. O que o app armazena, e onde</h2>
+<p>Tudo fica em <code>~/Library/Application Support/SuperNotes/</code>, na sua conta de usuário do macOS:</p>
+<table>
+<thead><tr><th>Conteúdo</th><th>Onde</th><th>Controle</th></tr></thead>
+<tbody>
+<tr><td>Notas e lembretes</td><td><code>notes.json</code></td><td>Apagáveis individualmente ou em massa</td></tr>
+<tr><td>Gravações de áudio</td><td><code>audio/</code></td><td>Desligável; retenção configurável (padrão 30 dias)</td></tr>
+<tr><td>Modelos de IA</td><td><code>models/</code></td><td>Baixados sob demanda, apagáveis pelos Ajustes</td></tr>
+<tr><td>Configurações</td><td><code>settings.json</code></td><td>—</td></tr>
+<tr><td>Logs de diagnóstico</td><td><code>logs/</code></td><td>Rotativos, ficam só na máquina</td></tr>
+<tr><td>Token do Google</td><td>Keychain do macOS</td><td>Removido ao desconectar</td></tr>
+</tbody>
+</table>
+
+<h2>2. Processamento é local</h2>
+<p>A gravação, a transcrição (whisper.cpp) e a interpretação (LLM via Ollama ou llama.cpp) acontecem
+inteiramente no seu Mac. Nenhum áudio e nenhuma transcrição é enviado a qualquer servidor —
+inclusive nossos. O app funciona em modo avião depois dos modelos baixados.</p>
+
+<h2>3. Quando o app usa a internet</h2>
+<ul>
+<li><strong>Download de modelos</strong> — Hugging Face (Whisper) e o registro do Ollama, só quando você pede.</li>
+<li><strong>Verificação de atualização</strong> — uma requisição à API pública de releases do GitHub, no máximo uma vez por dia. Desligável nos Ajustes.</li>
+<li><strong>Google Calendar</strong> — apenas se você conectar sua conta. Aí sim, os dados do lembrete que você mandou criar (título, descrição, horário, local) vão para os servidores do Google, sob a política de privacidade deles. O áudio e a transcrição nunca são enviados.</li>
+<li><strong>Webhook</strong> — apenas se você configurar uma URL. Aí o conteúdo da nota vai para o endereço que você mesmo escolheu.</li>
+</ul>
+
+<h2>4. O que o app não faz</h2>
+<ul>
+<li>Não coleta analytics, telemetria, crash reports automáticos ou identificadores de dispositivo.</li>
+<li>Não exige criar conta e não tem login próprio.</li>
+<li>Não grava o microfone em segundo plano — o microfone só liga enquanto você segura o atalho ou está no modo reunião, e a interface mostra isso claramente.</li>
+<li>Não lê o conteúdo da sua tela nem monitora o que você digita.</li>
+</ul>
+
+<h2>5. Permissões pedidas pelo macOS</h2>
+<ul>
+<li><strong>Microfone</strong> — para gravar o que você fala. Obrigatória.</li>
+<li><strong>Calendários e Lembretes</strong> — só se você ativar esses destinos.</li>
+<li><strong>Notificações</strong> — para avisar você na hora do lembrete.</li>
+<li><strong>Acessibilidade</strong> — opcional, apenas se você escolher o modo "segurar modificador" ou a captura de texto selecionado.</li>
+<li><strong>Reconhecimento de fala</strong> — opcional, só se você trocar o Whisper pelo motor da Apple (usado em modo on-device).</li>
+</ul>
+
+<h2>6. Seus dados são seus</h2>
+<p>Exporte tudo a qualquer momento em Markdown (compatível com Obsidian), JSON ou <code>.ics</code>.
+Para apagar tudo, remova a pasta <code>~/Library/Application Support/SuperNotes/</code> e o app volta ao estado inicial.</p>
+
+<h2>7. Crianças</h2>
+<p>O app não é direcionado a menores de 13 anos e não coleta dados de ninguém.</p>
+
+<h2>8. Mudanças nesta política</h2>
+<p>Alterações ficam registradas no histórico do repositório no GitHub, com a data de atualização no topo desta página.</p>
+
+<h2>9. Contato</h2>
+<p>Dúvidas ou problemas: abra uma issue no repositório do projeto no GitHub.</p>
+</div></body></html>

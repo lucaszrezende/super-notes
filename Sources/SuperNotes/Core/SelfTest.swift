@@ -35,6 +35,7 @@ enum SelfTest {
         testRRule(runner)
         testSyncHash(runner)
         testSettingsDecoding(runner)
+        testLocationSanitization(runner)
 
         let elapsed = Date().timeIntervalSince(started)
         print("")
@@ -406,6 +407,18 @@ enum SelfTest {
                 f.resolved(DateSpec(kind: .phrase, phrase: "amanhã às 9h, me avisa 15 minutos antes")),
                 "2026-03-11 09:00")
 
+        // F4: o modelo escreve texto de "não sei" em vez de null. Sem filtro,
+        // isso vira o LOCATION: do evento no Calendário e no .ics.
+        r.isTrue("F4 · 'nao especificado' é placeholder",
+                 IntentPlaceholders.contains("nao especificado"))
+        r.isTrue("F4 · 'n/a' é placeholder", IntentPlaceholders.contains("n/a"))
+        r.isTrue("F4 · 'none' é placeholder", IntentPlaceholders.contains("none"))
+        r.isTrue("F4 · 'a definir' é placeholder", IntentPlaceholders.contains("a definir"))
+        r.isFalse("F4 · 'sala de reuniões' NÃO é placeholder",
+                  IntentPlaceholders.contains("sala de reunioes"))
+        r.isFalse("F4 · 'consultório' NÃO é placeholder",
+                  IntentPlaceholders.contains("consultorio"))
+
         if let abs = f.parser.resolve(DateSpec(kind: .absolute, date: "2026-03-20")) {
             r.isTrue("absolute só data · isAllDay", abs.isAllDay)
             r.isFalse("absolute só data · hadExplicitTime", abs.hadExplicitTime)
@@ -668,5 +681,35 @@ enum SelfTest {
 
         // JSON corrompido não deve virar Settings silenciosamente.
         r.isTrue("JSON inválido devolve nil", decode("{isso não é json}") == nil)
+    }
+
+    // MARK: - IntentExtractor · saneamento do `location`
+
+    /// Modelos pequenos ecoam a frase inteira (ou repetem o título) no campo
+    /// `location`, e esse texto vai direto para o LOCATION: do evento no
+    /// Calendário e no .ics. Observado de verdade com qwen3:4b na fixture
+    /// "Daqui a duas horas ligar para o contador.".
+    private static func testLocationSanitization(_ r: Runner) {
+        r.section("IntentExtractor · location")
+
+        let transcript = "Daqui a duas horas ligar para o contador."
+        let title = "Ligar pro contador"
+        func sane(_ raw: String?) -> String? {
+            IntentText.sanitizeLocation(raw, transcript: transcript, title: title)
+        }
+
+        r.isTrue("eco da fala inteira é descartado", sane(transcript) == nil)
+        r.isTrue("eco com caixa/acento diferentes é descartado",
+                 sane("DAQUI A DUAS HORAS LIGAR PARA O CONTADOR") == nil)
+        r.isTrue("eco com espaços extras é descartado",
+                 sane("  Daqui a duas   horas ligar para o contador  ") == nil)
+        r.isTrue("repetição do título é descartada", sane(title) == nil)
+        r.isTrue("nil continua nil", sane(nil) == nil)
+        r.isTrue("string vazia vira nil", sane("   ") == nil)
+        r.isTrue("só pontuação vira nil", sane(" ... ") == nil)
+        r.equal("lugar curto é preservado", sane("Sala 3"), "Sala 3")
+        r.equal("endereço longo é preservado",
+                sane("Av. Paulista 900, 12º andar"), "Av. Paulista 900, 12º andar")
+        r.equal("espaços internos são normalizados", sane("Sala   3"), "Sala 3")
     }
 }

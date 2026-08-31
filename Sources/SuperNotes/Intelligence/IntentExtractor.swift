@@ -281,10 +281,9 @@ final class IntentExtractor: ObservableObject {
 
         note.tags = IntentText.normalizeTags(intent.tags)
         note.people = IntentText.normalizePeople(intent.people)
-        note.location = intent.location.flatMap {
-            let t = $0.trimmingCharacters(in: .whitespacesAndNewlines)
-            return t.isEmpty ? nil : t
-        }
+        note.location = IntentText.sanitizeLocation(intent.location,
+                                                    transcript: transcript,
+                                                    title: note.title)
         note.priority = intent.priority
         note.checklist = intent.checklist
             .map { IntentText.capitalizeFirst(IntentText.trimPunctuation($0)) }
@@ -427,7 +426,7 @@ private enum JSONValue {
 
 // MARK: - Helpers de texto (privados a este arquivo)
 
-private enum IntentText {
+enum IntentText {
 
     // MARK: Normalização
 
@@ -454,6 +453,39 @@ private enum IntentText {
     static func trimPunctuation(_ s: String) -> String {
         s.trimmingCharacters(in: CharacterSet(charactersIn: " \t\n.,;:!?-–—•·\"'"))
     }
+
+    /// Um `location` só vale se for mesmo um lugar. Modelos pequenos costumam
+    /// ecoar a frase inteira ("Daqui a duas horas ligar para o contador.") ou
+    /// repetir o título nesse campo, e esse lixo vai parar no LOCATION: do
+    /// evento no Calendário e no .ics. Mesma defesa que o `body` já tem.
+    static func sanitizeLocation(_ raw: String?, transcript: String, title: String) -> String? {
+        guard let raw else { return nil }
+        let value = collapseWhitespace(raw)
+        guard !value.isEmpty else { return nil }
+
+        let key = fold(trimPunctuation(value))
+        guard !key.isEmpty else { return nil }
+
+        // Medido com qwen3:4b real: o modelo escreve o texto de "não sei" em vez
+        // de devolver null. Sem isso, o evento no Calendário nasce com
+        // LOCATION:não especificado.
+        guard !Self.placeholderValues.contains(key) else { return nil }
+
+        for other in [transcript, title] {
+            if key == fold(trimPunctuation(collapseWhitespace(other))) { return nil }
+        }
+        return value
+    }
+
+    /// Textos que modelos pequenos usam no lugar de `null`. Já normalizados
+    /// (minúsculos, sem acento, sem pontuação nas bordas).
+    static let placeholderValues: Set<String> = [
+        "n a", "na", "n/a", "none", "null", "nil", "nenhum", "nenhuma",
+        "nao especificado", "nao informado", "nao mencionado", "nao definido",
+        "sem local", "sem localizacao", "indefinido", "desconhecido",
+        "unknown", "not specified", "not mentioned", "unspecified",
+        "tbd", "a definir", "a confirmar", "vazio", "empty"
+    ]
 
     static func isoDate(_ date: Date) -> String {
         let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
@@ -870,5 +902,13 @@ private enum IntentText {
         spec.count = JSONValue.int(dict["count"]).flatMap { $0 > 0 ? $0 : nil }
         spec.untilDate = normalizedDate(JSONValue.string(dict["untilDate"]))
         return spec
+    }
+}
+
+/// Ponte para o `SelfTest` conseguir verificar a lista de placeholders sem
+/// tornar `IntentText` internal.
+enum IntentPlaceholders {
+    static func contains(_ normalized: String) -> Bool {
+        IntentText.placeholderValues.contains(normalized)
     }
 }

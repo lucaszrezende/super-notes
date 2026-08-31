@@ -1,8 +1,9 @@
 import SwiftUI
 import AppKit
 
-/// Conteúdo do `MenuBarExtra` (estilo `.window`). Compacto: status, atalho,
-/// os próximos itens de hoje e as ações mais usadas.
+/// Conteúdo do `MenuBarExtra` (estilo `.window`). Um mini-dashboard de 320pt:
+/// estado da captura no topo, o próximo compromisso de hoje em destaque, os
+/// dois seguintes menores e as ações mais usadas como linhas com hover.
 struct MenuBarView: View {
     @EnvironmentObject private var env: AppEnvironment
 
@@ -30,6 +31,7 @@ private struct MenuBarContent: View {
             upcomingSection
             Divider()
             actions
+            footer
         }
         .padding(Theme.spacingM)
     }
@@ -41,6 +43,13 @@ private struct MenuBarContent: View {
             Image(systemName: statusSymbol)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(statusColor)
+                // Coluna fixa: o símbolo muda de largura entre estados e o
+                // texto não pode pular junto.
+                .frame(width: 20)
+                // Pulso do sistema enquanto grava — respeita Reduzir Movimento.
+                .symbolEffect(.pulse, options: .repeating, isActive: isPulsing)
+                .contentTransition(.symbolEffect(.replace))
+                .animation(Theme.Motion.ok(Theme.Motion.standard), value: statusSymbol)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -63,9 +72,16 @@ private struct MenuBarContent: View {
                     .padding(.vertical, 3)
                     .background(Color.primary.opacity(0.08), in: Capsule(style: .continuous))
                     .foregroundStyle(.secondary)
+                    .help("Atalho global de captura por voz")
                     .accessibilityLabel("Atalho de captura")
             }
         }
+    }
+
+    private var isPulsing: Bool {
+        if capture.isMeetingMode { return true }
+        if case .recording = capture.state { return true }
+        return false
     }
 
     private var statusText: String {
@@ -121,33 +137,88 @@ private struct MenuBarContent: View {
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 2)
             } else {
-                ForEach(upcoming, id: \.id) { note in
-                    Button {
-                        env.selectedNoteID = note.id
-                        env.openMainWindow(tab: .inbox)
-                        dismiss()
-                    } label: {
-                        HStack(spacing: Theme.spacingS) {
-                            Image(systemName: note.kind.symbolName)
-                                .font(.system(size: 11))
-                                .foregroundStyle(Theme.accent(for: note.kind))
-                                .frame(width: 14)
-                            Text(note.title)
-                                .font(Theme.bodyFont)
-                                .lineLimit(1)
-                            Spacer(minLength: Theme.spacingS)
-                            Text(note.dueDate.map { note.isAllDay ? "dia todo" : Fmt.time.string(from: $0) } ?? "")
-                                .font(Theme.captionFont)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Abrir \(note.title)")
+                // O PRÓXIMO item em destaque; os demais em linhas compactas.
+                if let first = upcoming.first {
+                    featuredRow(first)
+                }
+                ForEach(Array(upcoming.dropFirst()), id: \.id) { note in
+                    compactRow(note)
                 }
             }
         }
+        .animation(Theme.Motion.ok(Theme.Motion.standard), value: upcoming.map(\.id))
+    }
+
+    /// Cartão do próximo compromisso: KindIcon cheio, título forte e "quando".
+    private func featuredRow(_ note: Note) -> some View {
+        Button {
+            open(note)
+        } label: {
+            HStack(spacing: Theme.spacingS) {
+                KindIcon(kind: note.kind, size: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(note.title)
+                        .font(Theme.titleFont)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(whenText(note))
+                        .font(Theme.captionFont)
+                        .monospacedDigit()
+                        .foregroundStyle(isOverdue(note) ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(Theme.spacingS)
+            .contentShape(RoundedRectangle(cornerRadius: Theme.radiusM, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .hoverHighlight(radius: Theme.radiusM)
+        .cardBackground(radius: Theme.radiusM)
+        .help("Abrir na janela principal")
+        .accessibilityLabel("Abrir \(note.title)")
+    }
+
+    /// Linha compacta dos itens seguintes — mesma identidade, menos peso.
+    private func compactRow(_ note: Note) -> some View {
+        Button {
+            open(note)
+        } label: {
+            HStack(spacing: Theme.spacingS) {
+                KindIcon(kind: note.kind, size: 18)
+                Text(note.title)
+                    .font(Theme.bodyFont)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: Theme.spacingS)
+                Text(whenText(note))
+                    .font(Theme.captionFont)
+                    .monospacedDigit()
+                    .foregroundStyle(isOverdue(note) ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+            }
+            .padding(.horizontal, Theme.spacingS)
+            .padding(.vertical, 4)
+            .contentShape(RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .hoverHighlight(radius: Theme.radiusS)
+        .accessibilityLabel("Abrir \(note.title)")
+    }
+
+    private func open(_ note: Note) {
+        env.selectedNoteID = note.id
+        env.openMainWindow(tab: .inbox)
+        dismiss()
+    }
+
+    private func whenText(_ note: Note) -> String {
+        guard let due = note.dueDate else { return "" }
+        if note.isAllDay { return "dia todo" }
+        return Fmt.time.string(from: due)
+    }
+
+    private func isOverdue(_ note: Note) -> Bool {
+        guard note.status == .open, let due = note.dueDate, !note.isAllDay else { return false }
+        return due < Date()
     }
 
     /// Os 3 próximos itens abertos de hoje (inclui os já atrasados, que são
@@ -216,6 +287,17 @@ private struct MenuBarContent: View {
         }
     }
 
+    // MARK: Rodapé
+
+    private var footer: some View {
+        Text("\(L10n.t("app.name")) · \(AppInfo.displayVersion)")
+            .font(Theme.captionFont)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.top, 2)
+            .accessibilityLabel("Versão \(AppInfo.displayVersion)")
+    }
+
     private var isCapturing: Bool {
         if case .recording = capture.state { return true }
         return false
@@ -223,6 +305,7 @@ private struct MenuBarContent: View {
 }
 
 /// Linha clicável do menu — visual de menu nativo, sem depender de Components.
+/// A variante `prominent` (Nova captura) leva um véu sutil do gradiente da marca.
 private struct MenuBarButton: View {
     let title: String
     let symbol: String
@@ -236,29 +319,34 @@ private struct MenuBarButton: View {
         Button(action: action) {
             HStack(spacing: Theme.spacingS) {
                 Image(systemName: symbol)
-                    .font(.system(size: 12))
+                    .font(.system(size: 12, weight: prominent ? .semibold : .regular))
                     .frame(width: 16)
                 Text(title)
-                    .font(prominent ? .system(size: 13, weight: .semibold) : Theme.bodyFont)
+                    .font(prominent ? Theme.bodyFont.weight(.semibold) : Theme.bodyFont)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, Theme.spacingS)
             .padding(.vertical, 6)
-            .contentShape(Rectangle())
+            .contentShape(RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous))
             .background(
                 RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
-                    .fill(background)
+                    .fill(backgroundStyle)
             )
         }
         .buttonStyle(.plain)
         .foregroundStyle(isEnabled ? Color.primary : Color.secondary)
-        .onHover { hovering = $0 }
+        .onHover { inside in
+            withAnimation(Theme.Motion.ok(Theme.Motion.quick)) { hovering = inside }
+        }
         .accessibilityLabel(title)
     }
 
-    private var background: Color {
-        if !isEnabled { return .clear }
-        if hovering { return Color.accentColor.opacity(prominent ? 0.22 : 0.14) }
-        return prominent ? Color.accentColor.opacity(0.12) : .clear
+    private var backgroundStyle: AnyShapeStyle {
+        if !isEnabled { return AnyShapeStyle(Color.clear) }
+        if prominent {
+            // Gradiente da marca, bem diluído: destaca sem gritar.
+            return AnyShapeStyle(Theme.brandGradient.opacity(hovering ? 0.30 : 0.16))
+        }
+        return AnyShapeStyle(Color.primary.opacity(hovering ? 0.08 : 0))
     }
 }

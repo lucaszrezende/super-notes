@@ -92,6 +92,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Depois do bootstrap e fora de qualquer atualização de view:
             // a primeira execução abre o assistente de configuração.
             environment.presentOnboardingIfNeeded()
+
+            // Suporte de verificação visual: `--tab agenda` abre numa aba
+            // específica e `--select-first` seleciona a primeira nota. Usado
+            // pelos testes de screenshot; inofensivo em uso normal.
+            if let idx = CommandLine.arguments.firstIndex(of: "--tab"),
+               idx + 1 < CommandLine.arguments.count,
+               let tab = MainTab(rawValue: CommandLine.arguments[idx + 1]) {
+                environment.selectedTab = tab
+            }
+            // Canal de verificação visual: permite trocar de aba/consulta em
+            // runtime sem Acessibilidade (testes de screenshot). Atrás de flag
+            // porque DistributedNotificationCenter é visível a qualquer
+            // processo local — sem a flag, os observers nem existem.
+            if CommandLine.arguments.contains("--ui-test") {
+            DistributedNotificationCenter.default().addObserver(
+                forName: Notification.Name("com.supernotes.debug.tab"),
+                object: nil, queue: .main
+            ) { note in
+                guard let raw = note.object as? String, let tab = MainTab(rawValue: raw) else { return }
+                Task { @MainActor in AppEnvironmentProvider.shared.selectedTab = tab }
+            }
+            DistributedNotificationCenter.default().addObserver(
+                forName: Notification.Name("com.supernotes.debug.query"),
+                object: nil, queue: .main
+            ) { note in
+                guard let q = note.object as? String else { return }
+                Task { @MainActor in
+                    NotificationCenter.default.post(
+                        name: Notification.Name("com.supernotes.debug.query.local"), object: q)
+                }
+            }
+            }
+
+            if CommandLine.arguments.contains("--select-first") {
+                environment.selectedNoteID = environment.noteStore.inbox().first?.id
+                    ?? environment.noteStore.notes.first?.id
+            }
             self.applySettings(environment.settingsStore.settings, environment: environment)
         }
     }

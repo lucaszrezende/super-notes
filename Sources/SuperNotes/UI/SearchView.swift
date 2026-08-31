@@ -32,6 +32,13 @@ private struct SearchHit: Identifiable {
     var score: Double
 }
 
+/// Fase visual dos resultados — dirige as transições entre estados.
+private enum ResultsPhase: Equatable {
+    case idle       // antes de digitar
+    case empty      // busca sem resultados
+    case list       // resultados na tela
+}
+
 private struct SearchContent: View {
     @Binding var query: String
     @ObservedObject var store: NoteStore
@@ -92,7 +99,19 @@ private struct SearchContent: View {
             Divider()
             results
         }
-        .onAppear { focused = true }
+        // Foco automático ao entrar na aba: buscar é a única razão de estar aqui.
+        // Com um adiamento deliberado: pedir first responder DURANTE a montagem
+        // da janela impede o NavigationSplitView de instalar o chrome — a
+        // sidebar e a toolbar simplesmente não aparecem (mesma família dos
+        // bugs de ciclo de janela já documentados neste app).
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { focused = true }
+        }
+        // Canal de verificação visual (screenshots sem Acessibilidade).
+        .onReceive(NotificationCenter.default.publisher(
+            for: Notification.Name("com.supernotes.debug.query.local"))) { note in
+            if let q = note.object as? String { query = q }
+        }
     }
 
     // MARK: Campo
@@ -100,20 +119,36 @@ private struct SearchContent: View {
     private var searchField: some View {
         HStack(spacing: Theme.spacingS) {
             Image(systemName: "sparkle.magnifyingglass")
-                .foregroundStyle(.secondary)
+                .font(.system(size: 15))
+                .foregroundStyle(focused ? Color.accentColor : Color.secondary)
+                .frame(width: 20) // coluna fixa — o campo não pula ao focar
                 .accessibilityHidden(true)
             TextField("Buscar por significado — “aquilo do dentista”, “ideias sobre o app”", text: $query)
                 .textFieldStyle(.plain)
-                .font(.system(size: 15))
+                .font(.system(size: 16))
                 .focused($focused)
             if !query.isEmpty {
-                Button { query = "" } label: {
+                Button {
+                    query = ""
+                    focused = true // limpou? continua digitando sem pegar o mouse
+                } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
+                .help("Limpar busca")
                 .accessibilityLabel("Limpar busca")
             }
         }
+        .padding(Theme.spacingM)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.radiusM, style: .continuous)
+                .fill(Color.primary.opacity(0.04))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.radiusM, style: .continuous)
+                .strokeBorder(focused ? Color.accentColor.opacity(0.5) : Color.primary.opacity(0.08), lineWidth: 1)
+        )
+        .animation(Theme.Motion.ok(Theme.Motion.quick), value: focused)
         .padding(Theme.spacingM)
     }
 
@@ -144,6 +179,7 @@ private struct SearchContent: View {
             }
             .labelsHidden()
             .frame(maxWidth: 160)
+            .help("Ordenar resultados")
         }
         .padding(.horizontal, Theme.spacingM)
         .padding(.bottom, Theme.spacingS)
@@ -160,62 +196,124 @@ private struct SearchContent: View {
             .background(
                 Capsule().fill(active ? Color.accentColor.opacity(0.25) : Color.secondary.opacity(0.12))
             )
+            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
+        .hoverHighlight(radius: Theme.radiusPill)
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     // MARK: Resultados
 
-    @ViewBuilder
     private var results: some View {
-        if trimmedQuery.isEmpty {
-            EmptyStateView(
-                symbol: "sparkle.magnifyingglass",
-                title: "Busque pelo sentido, não só pelas palavras",
-                message: index.isReady
-                    ? "O índice semântico está pronto: descreva o que você lembra e o app encontra."
-                    : "O índice semântico não está disponível — a busca funciona por palavras."
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            let found = hits
-            if found.isEmpty {
-                EmptyStateView(
-                    symbol: "questionmark.folder",
-                    title: "Nada encontrado",
-                    message: "Nenhuma nota corresponde a “\(trimmedQuery)”."
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List(selection: $env.selectedNoteID) {
-                    Section(header: Text(headerText(count: found.count))) {
-                        ForEach(found) { hit in
-                            SearchResultRow(hit: hit, terms: terms)
-                                .tag(hit.note.id)
-                                .contentShape(Rectangle())
-                                .onTapGesture(count: 2) { NoteActions.open(hit.note, env: env) }
-                                .contextMenu {
-                                    Button {
-                                        NoteActions.open(hit.note, env: env)
-                                    } label: { Label("Abrir", systemImage: "arrow.up.forward") }
-                                    Button {
-                                        NoteActions.setDone(hit.note, done: hit.note.status != .done, env: env)
-                                    } label: {
-                                        Label(hit.note.status == .done ? "Reabrir" : L10n.t("action.done"),
-                                              systemImage: "checkmark.circle")
-                                    }
-                                    Divider()
-                                    Button(role: .destructive) {
-                                        NoteActions.delete(hit.note, env: env)
-                                    } label: { Label(L10n.t("action.delete"), systemImage: "trash") }
-                                }
-                        }
-                    }
-                }
-                .listStyle(.inset)
+        // Calcula os hits UMA vez por render; a fase dirige a transição.
+        let found = trimmedQuery.isEmpty ? [] : hits
+        let phase: ResultsPhase = trimmedQuery.isEmpty ? .idle : (found.isEmpty ? .empty : .list)
+
+        return ZStack {
+            switch phase {
+            case .idle:
+                idleState.standardTransition()
+            case .empty:
+                noResultsState.standardTransition()
+            case .list:
+                resultsList(found).standardTransition()
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(Theme.Motion.ok(Theme.Motion.standard), value: phase)
+    }
+
+    /// Estado pré-busca que ENSINA: a busca é por sentido, e os exemplos são
+    /// clicáveis — um toque já demonstra o comportamento.
+    private var idleState: some View {
+        VStack(spacing: Theme.spacingM) {
+            Image(systemName: "sparkle.magnifyingglass")
+                .font(.system(size: 48, weight: .light))
+                .foregroundStyle(Theme.brandGradient)
+                .accessibilityHidden(true)
+            Text("Busque pelo sentido, não só pelas palavras")
+                .font(Theme.titleFont)
+                .multilineTextAlignment(.center)
+            Text(index.isReady
+                 ? "Descreva o que você lembra — “o que combinei com a Ana” encontra a nota certa mesmo sem essas palavras exatas."
+                 : "O índice semântico não está disponível — a busca funciona por palavras do texto.")
+                .font(Theme.bodyFont)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                // SEM fixedSize aqui: texto multilinha com fixedSize(vertical)
+                // direto no detail de um NavigationSplitView impede o macOS 14
+                // de instalar o chrome da janela — sidebar e toolbar somem.
+                // Reproduzido e isolado com bisecção visual (E2–E6). O
+                // maxWidth sozinho já produz a quebra de linha correta.
+                .frame(maxWidth: 380)
+
+            HStack(spacing: Theme.spacingS) {
+                Text("Experimente:")
+                    .font(Theme.captionFont)
+                    .foregroundStyle(.secondary)
+                ForEach(["aquilo do dentista", "ideias sobre o app", "decisões da semana"], id: \.self) { example in
+                    Button {
+                        query = example
+                        focused = true
+                    } label: {
+                        Text("“\(example)”")
+                            .font(Theme.captionFont)
+                            .padding(.horizontal, Theme.spacingS)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(PressableButtonStyle())
+                    .hoverHighlight(radius: Theme.radiusPill)
+                }
+            }
+            .padding(.top, Theme.spacingXS)
+        }
+        .padding(Theme.spacingXL)
+    }
+
+    private var noResultsState: some View {
+        EmptyStateView(
+            symbol: "questionmark.folder",
+            title: "Nada encontrado",
+            message: hasActiveFilters
+                ? "Nenhuma nota corresponde a “\(trimmedQuery)” com os filtros ativos. Limpe os filtros ou tente um sinônimo."
+                : "Nenhuma nota corresponde a “\(trimmedQuery)”. Tente menos palavras ou descreva de outro jeito.",
+            actionLabel: hasActiveFilters ? "Limpar filtros" : nil,
+            action: hasActiveFilters ? { kindFilter = nil; statusFilter = nil } : nil
+        )
+    }
+
+    private var hasActiveFilters: Bool { kindFilter != nil || statusFilter != nil }
+
+    private func resultsList(_ found: [SearchHit]) -> some View {
+        List(selection: $env.selectedNoteID) {
+            Section(header: Text(headerText(count: found.count)).monospacedDigit()) {
+                ForEach(found) { hit in
+                    SearchResultRow(hit: hit, terms: terms)
+                        .tag(hit.note.id)
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) { NoteActions.open(hit.note, env: env) }
+                        .contextMenu {
+                            Button {
+                                NoteActions.open(hit.note, env: env)
+                            } label: { Label("Abrir", systemImage: "arrow.up.forward") }
+                            Button {
+                                NoteActions.setDone(hit.note, done: hit.note.status != .done, env: env)
+                            } label: {
+                                Label(hit.note.status == .done ? "Reabrir" : L10n.t("action.done"),
+                                      systemImage: "checkmark.circle")
+                            }
+                            Divider()
+                            Button(role: .destructive) {
+                                NoteActions.delete(hit.note, env: env)
+                            } label: { Label(L10n.t("action.delete"), systemImage: "trash") }
+                        }
+                }
+            }
+        }
+        .listStyle(.inset)
     }
 
     private func headerText(count: Int) -> String {
@@ -232,12 +330,9 @@ private struct SearchResultRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: Theme.spacingS) {
-            Image(systemName: hit.note.kind.symbolName)
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.accent(for: hit.note.kind))
-                .frame(width: 20)
-                .padding(.top, 2)
-                .accessibilityHidden(true)
+            // Identidade por tipo: a mesma âncora visual do resto do app.
+            KindIcon(kind: hit.note.kind, size: 26)
+                .padding(.top, 1)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: Theme.spacingXS) {
@@ -268,25 +363,37 @@ private struct SearchResultRow: View {
                         Text(hit.note.tags.prefix(3).map { "#\($0)" }.joined(separator: " "))
                     }
                     Spacer()
-                    scoreView
+                    relevanceBars
                 }
                 .font(Theme.captionFont)
                 .foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 4)
+        .hoverHighlight()
     }
 
-    private var scoreView: some View {
-        HStack(spacing: 4) {
-            ProgressView(value: min(max(hit.score, 0), 1))
-                .progressViewStyle(.linear)
-                .frame(width: 48)
-            Text(String(format: "%.0f%%", min(max(hit.score, 0), 1) * 100))
-                .monospacedDigit()
+    // MARK: Relevância
+
+    /// 1–3 barrinhas em vez de porcentagem crua: o usuário só precisa de
+    /// "muito / mais ou menos / pouco" — o número exato fica no tooltip.
+    private var relevanceLevel: Int {
+        let s = min(max(hit.score, 0), 1)
+        if s >= 0.66 { return 3 }
+        if s >= 0.33 { return 2 }
+        return 1
+    }
+
+    private var relevanceBars: some View {
+        HStack(spacing: 2) {
+            ForEach(0..<3, id: \.self) { i in
+                Capsule()
+                    .fill(i < relevanceLevel ? Color.accentColor.opacity(0.8) : Color.secondary.opacity(0.25))
+                    .frame(width: 9, height: 4)
+            }
         }
-        .help("Relevância: \(String(format: "%.3f", hit.score))")
-        .accessibilityLabel("Relevância \(Int(min(max(hit.score, 0), 1) * 100)) por cento")
+        .help("Relevância: \(Int(min(max(hit.score, 0), 1) * 100))%")
+        .accessibilityLabel("Relevância \(["baixa", "média", "alta"][relevanceLevel - 1])")
     }
 
     // MARK: Trecho + destaque
@@ -317,14 +424,15 @@ private struct SearchResultRow: View {
         return result
     }
 
-    /// Marca cada ocorrência dos termos buscados dentro do trecho.
+    /// Cada ocorrência dos termos buscados vira **bold** dentro do trecho —
+    /// destaque tipográfico, sem marca-texto berrante.
     static func highlighted(snippet: String, terms: [String]) -> AttributedString {
         var attributed = AttributedString(snippet)
         for term in terms {
             var cursor = attributed.startIndex
             while cursor < attributed.endIndex,
                   let range = attributed[cursor...].range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) {
-                attributed[range].backgroundColor = Color.yellow.opacity(0.35)
+                attributed[range].font = Theme.bodyFont.bold()
                 attributed[range].foregroundColor = Color.primary
                 cursor = range.upperBound
             }

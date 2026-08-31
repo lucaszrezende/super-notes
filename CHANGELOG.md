@@ -3,6 +3,45 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [1.1.0] — 2026-08-31
+
+Revisão profunda de UX/UI em todas as superfícies do app, verificada com capturas de
+tela reais de cada aba.
+
+### Adicionado
+- Vocabulário único de animação (três curvas, uma identidade), respeitando "Reduzir
+  movimento" da Acessibilidade em todo o app.
+- Hover em toda superfície clicável; tooltips em todos os botões só de ícone.
+- Lista de notas: agrupamento por dia com contagem, checkbox circular com conclusão
+  animada, badge de contagem no Inbox (vermelha quando há atrasadas), pílulas de
+  prioridade, atrasadas em vermelho.
+- Agenda: linha "agora" em vermelho com destaque no dia atual, pílula no hoje,
+  blocos com hover elevado e tooltip.
+- Busca semântica com estado inicial que ensina, trecho destacado, indicador de
+  relevância em três níveis e contagem de resultados.
+- Detalhe da nota reorganizado em cartões (Quando, Checklist, Detalhes, Contexto,
+  Áudio, Transcrição, Sincronizado em).
+- Ajustes com cartões, cartão de modelo recomendado destacado e "Testar extração"
+  mostrando uma prévia de nota real em vez de JSON.
+- Reuniões com cartão-herói de gravação; onboarding com transições entre passos.
+- Barra de status com cápsulas clicáveis que abrem a aba certa dos Ajustes.
+
+### Corrigido
+- **A aba Busca derrubava a janela inteira**: sidebar e barra de ferramentas
+  simplesmente não apareciam. Causa isolada por bisecção visual: um texto multilinha
+  com `fixedSize(vertical:)` direto no detalhe do `NavigationSplitView` impede o
+  macOS 14 de instalar o chrome da janela.
+- **Agenda com um vão gigante** acima dos cabeçalhos dos dias: a calha de horas usava
+  um `Color` só com largura fixada, que é guloso em altura e disputava o espaço
+  vertical com a grade.
+- Sidebar esmagada e cortada pela esquerda quando a soma das larguras mínimas das
+  três colunas excedia a janela mínima.
+- Pílulas de prioridade quebravam na vertical (um caractere por linha) quando o
+  título da linha vencia a disputa por espaço.
+- Popup de atualização: notas da versão entravam roladas no meio e com restos de
+  markdown; agora abrem no topo, limpas, priorizando a seção "Mudanças".
+- Fades da HUD de captura agora respeitam "Reduzir movimento".
+
 ## [1.0.4] — 2026-08-31
 
 ### Corrigido

@@ -55,10 +55,18 @@ struct SectionCard<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.spacingM) {
             if title != nil || subtitle != nil {
-                HStack(alignment: .firstTextBaseline, spacing: Theme.spacingS) {
+                HStack(alignment: .center, spacing: Theme.spacingM) {
                     if let systemImage {
+                        // Ícone num quadradinho tingido — âncora visual da seção,
+                        // no mesmo desenho do KindIcon para o app falar uma língua só.
                         Image(systemName: systemImage)
+                            .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(accent)
+                            .frame(width: 26, height: 26)
+                            .background(
+                                RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
+                                    .fill(accent.opacity(0.14))
+                            )
                             .accessibilityHidden(true)
                     }
                     VStack(alignment: .leading, spacing: 2) {
@@ -81,14 +89,7 @@ struct SectionCard<Content: View>: View {
         }
         .padding(Theme.spacingL)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: Theme.radiusM, style: .continuous)
-                .fill(Surface.card)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.radiusM, style: .continuous)
-                .strokeBorder(Surface.stroke, lineWidth: 1)
-        )
+        .cardBackground(radius: Theme.radiusL)
     }
 }
 
@@ -134,13 +135,18 @@ struct SettingRow<Control: View>: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // Hover sutil: ajuda o olho a seguir a linha em cartões densos.
+        .hoverHighlight(radius: Theme.radiusS, padding: Theme.spacingXS)
     }
 
     private var labelStack: some View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.spacingS) {
             if let systemImage {
                 Image(systemName: systemImage)
+                    .font(Theme.captionFont)
                     .foregroundStyle(.secondary)
+                    // Coluna fixa: descrições de linhas vizinhas alinham perfeitamente.
+                    .frame(width: 16, alignment: .center)
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -173,6 +179,20 @@ struct Badge: View {
         self.filled = filled
     }
 
+    // Variantes semânticas prontas — mesma cor em todo o app para o mesmo significado.
+    static func success(_ text: String, systemImage: String? = nil, filled: Bool = false) -> Badge {
+        Badge(text, systemImage: systemImage, color: .green, filled: filled)
+    }
+    static func warning(_ text: String, systemImage: String? = nil, filled: Bool = false) -> Badge {
+        Badge(text, systemImage: systemImage, color: .orange, filled: filled)
+    }
+    static func error(_ text: String, systemImage: String? = nil, filled: Bool = false) -> Badge {
+        Badge(text, systemImage: systemImage, color: .red, filled: filled)
+    }
+    static func neutral(_ text: String, systemImage: String? = nil, filled: Bool = false) -> Badge {
+        Badge(text, systemImage: systemImage, color: .secondary, filled: filled)
+    }
+
     var body: some View {
         HStack(spacing: 4) {
             if let systemImage {
@@ -201,7 +221,8 @@ struct Badge: View {
 
 // MARK: - EmptyStateView
 
-/// Estado vazio com ícone em gradiente, texto e ação opcional.
+/// Estado vazio que ensina: símbolo grande, título de 1 linha, subtítulo que
+/// diz o que fazer, e ação direta quando existir.
 struct EmptyStateView: View {
     private let systemImage: String
     private let title: String
@@ -224,30 +245,34 @@ struct EmptyStateView: View {
     }
 
     var body: some View {
-        VStack(spacing: Theme.spacingM) {
+        VStack(spacing: Theme.spacingL) {
             Image(systemName: systemImage)
-                .font(.system(size: 42, weight: .light))
+                .font(.system(size: 48, weight: .light))
                 .foregroundStyle(
+                    // Accent suave: presença sem gritar num espaço vazio.
                     LinearGradient(
-                        colors: [Color.accentColor.opacity(0.9), Color.accentColor.opacity(0.35)],
+                        colors: [Color.accentColor.opacity(0.85), Color.accentColor.opacity(0.35)],
                         startPoint: .top, endPoint: .bottom
                     )
                 )
                 .accessibilityHidden(true)
-            Text(title)
-                .font(Theme.titleFont)
-                .multilineTextAlignment(.center)
-            if let message {
-                Text(message)
-                    .font(Theme.bodyFont)
-                    .foregroundStyle(.secondary)
+
+            VStack(spacing: Theme.spacingXS) {
+                Text(title)
+                    .font(Theme.titleFont)
                     .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let message {
+                    Text(message)
+                        .font(Theme.bodyFont)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
+
             if let actionLabel, let action {
                 Button(actionLabel, action: action)
                     .buttonStyle(.borderedProminent)
-                    .padding(.top, Theme.spacingXS)
             }
         }
         .padding(Theme.spacingXL)
@@ -276,6 +301,7 @@ struct ProgressBarRow: View {
     }
 
     private var isIndeterminate: Bool { state.fraction < 0 }
+    private var clampedFraction: Double { min(max(state.fraction, 0), 1) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -287,7 +313,8 @@ struct ProgressBarRow: View {
                     .truncationMode(.middle)
                 Spacer(minLength: Theme.spacingS)
                 if !isIndeterminate {
-                    Text("\(Int((state.fraction * 100).rounded()))%")
+                    // monospacedDigit: o número muda sem a linha "dançar".
+                    Text("\(Int((clampedFraction * 100).rounded()))%")
                         .font(Theme.captionFont)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
@@ -297,16 +324,28 @@ struct ProgressBarRow: View {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableButtonStyle())
+                    .help("Cancelar")
                     .accessibilityLabel("Cancelar")
                 }
             }
             if isIndeterminate {
                 ProgressView()
                     .progressViewStyle(.linear)
+                    .controlSize(.small)
             } else {
-                ProgressView(value: min(max(state.fraction, 0), 1))
-                    .progressViewStyle(.linear)
+                // Barra fina custom: cantos redondos e animação no ritmo do app.
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule(style: .continuous)
+                            .fill(Color.primary.opacity(0.08))
+                        Capsule(style: .continuous)
+                            .fill(Color.accentColor)
+                            .frame(width: max(4, geo.size.width * clampedFraction))
+                    }
+                }
+                .frame(height: 4)
+                .animation(Theme.Motion.ok(Theme.Motion.standard), value: clampedFraction)
             }
             if title != nil, !state.message.isEmpty, state.message != title {
                 Text(state.message)
@@ -318,17 +357,20 @@ struct ProgressBarRow: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(title ?? state.message)
-        .accessibilityValue(isIndeterminate ? "Em andamento" : "\(Int(state.fraction * 100)) por cento")
+        .accessibilityValue(isIndeterminate ? "Em andamento" : "\(Int(clampedFraction * 100)) por cento")
     }
 }
 
 // MARK: - ToastView
 
-/// Notificação flutuante interna do app.
+/// Notificação flutuante interna do app. Entra por baixo (a transição já vem
+/// embutida — o contêiner só precisa animar a inserção com Motion.emphasized).
 struct ToastView: View {
     private let toast: Toast
     private let onAction: (() -> Void)?
     private let onDismiss: (() -> Void)?
+
+    @State private var hovering = false
 
     init(_ toast: Toast, onAction: (() -> Void)? = nil, onDismiss: (() -> Void)? = nil) {
         self.toast = toast
@@ -360,9 +402,15 @@ struct ToastView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: Theme.spacingM) {
+            // Ícone num quadradinho tingido — identifica o Kind de relance.
             Image(systemName: symbol)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(tint)
+                .frame(width: 26, height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
+                        .fill(tint.opacity(0.14))
+                )
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 3) {
@@ -385,12 +433,17 @@ struct ToastView: View {
                     .font(Theme.captionFont)
             }
             if let onDismiss {
+                // Fechar quase invisível até o mouse chegar — sem poluir o aviso.
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
+                .opacity(hovering ? 1 : 0.3)
+                .help("Fechar aviso")
                 .accessibilityLabel("Fechar aviso")
             }
         }
@@ -400,12 +453,21 @@ struct ToastView: View {
         .background(
             RoundedRectangle(cornerRadius: Theme.radiusM, style: .continuous)
                 .fill(Surface.card)
-                .shadow(color: .black.opacity(0.20), radius: 14, y: 6)
+                .shadow(
+                    color: Theme.Elevation.floating.color,
+                    radius: Theme.Elevation.floating.radius,
+                    y: Theme.Elevation.floating.y
+                )
         )
         .overlay(
             RoundedRectangle(cornerRadius: Theme.radiusM, style: .continuous)
                 .strokeBorder(tint.opacity(0.35), lineWidth: 1)
         )
+        .onHover { inside in
+            withAnimation(Theme.Motion.ok(Theme.Motion.quick)) { hovering = inside }
+        }
+        // Entrada por baixo: o contêiner anima com Theme.Motion.emphasized.
+        .transition(.move(edge: .bottom).combined(with: .opacity))
         .accessibilityElement(children: .combine)
     }
 }
@@ -414,7 +476,8 @@ struct ToastView: View {
 
 /// Barras de nível reutilizáveis (HUD de captura, cartão de reunião).
 /// Sem timer interno: a animação vem das mudanças de `samples`/`level`, o que
-/// evita consumo de CPU quando nada está gravando.
+/// evita consumo de CPU quando nada está gravando. `animated: false` dá a
+/// variante estática (player, thumbnails) sem custo de animação.
 struct WaveformView: View {
     private let samples: [Float]
     private let level: Float
@@ -423,6 +486,7 @@ struct WaveformView: View {
     private let barWidth: CGFloat
     private let spacing: CGFloat
     private let isActive: Bool
+    private let animated: Bool
 
     init(
         samples: [Float] = [],
@@ -431,7 +495,8 @@ struct WaveformView: View {
         color: Color = .accentColor,
         barWidth: CGFloat = 3,
         spacing: CGFloat = 3,
-        isActive: Bool = true
+        isActive: Bool = true,
+        animated: Bool = true
     ) {
         self.samples = samples
         self.level = level
@@ -440,6 +505,7 @@ struct WaveformView: View {
         self.barWidth = barWidth
         self.spacing = spacing
         self.isActive = isActive
+        self.animated = animated
     }
 
     /// Perfil determinístico por índice: dá forma de onda mesmo quando só
@@ -463,6 +529,11 @@ struct WaveformView: View {
         }
     }
 
+    /// Spring do Theme dá o "respiro" orgânico; nil desliga na variante estática.
+    private var motion: Animation? {
+        animated ? Theme.Motion.ok(Theme.Motion.standard) : nil
+    }
+
     var body: some View {
         GeometryReader { geo in
             let values = bars
@@ -476,8 +547,8 @@ struct WaveformView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         }
-        .animation(.easeOut(duration: 0.09), value: samples)
-        .animation(.easeOut(duration: 0.09), value: level)
+        .animation(motion, value: samples)
+        .animation(motion, value: level)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Nível do áudio")
         .accessibilityValue("\(Int(min(max(level, 0), 1) * 100)) por cento")
@@ -531,37 +602,60 @@ struct KindPicker: View {
         case .grid:
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: Theme.spacingS)], spacing: Theme.spacingS) {
                 ForEach(kinds, id: \.self) { kind in
-                    Button {
+                    KindCell(kind: kind, isSelected: selection == kind) {
                         selection = kind
-                    } label: {
-                        VStack(spacing: 4) {
-                            Image(systemName: kind.symbolName)
-                                .font(.system(size: 16))
-                            Text(kindLabel(kind))
-                                .font(Theme.captionFont)
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, Theme.spacingS)
-                        .background(
-                            RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
-                                .fill(selection == kind ? Theme.accent(for: kind).opacity(0.18) : Surface.subtle)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
-                                .strokeBorder(
-                                    selection == kind ? Theme.accent(for: kind) : Surface.stroke,
-                                    lineWidth: selection == kind ? 1.5 : 1
-                                )
-                        )
-                        .foregroundStyle(selection == kind ? Theme.accent(for: kind) : Color.primary)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(kindLabel(kind))
-                    .accessibilityAddTraits(selection == kind ? [.isButton, .isSelected] : .isButton)
                 }
             }
+            .animation(Theme.Motion.ok(Theme.Motion.standard), value: selection)
         }
+    }
+}
+
+/// Célula do grid do KindPicker: usa `KindIcon` (identidade única por tipo)
+/// e responde a hover/press como cidadã de macOS.
+private struct KindCell: View {
+    let kind: CaptureKind
+    let isSelected: Bool
+    let select: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: select) {
+            VStack(spacing: 6) {
+                KindIcon(kind: kind, size: 26)
+                    .opacity(isSelected || hovering ? 1 : 0.75)
+                Text(kindLabel(kind))
+                    .font(Theme.captionFont)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, Theme.spacingS)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
+                    .fill(
+                        isSelected
+                        ? Theme.accent(for: kind).opacity(0.16)
+                        : (hovering ? Color.primary.opacity(0.06) : Surface.subtle)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
+                    .strokeBorder(
+                        isSelected ? Theme.accent(for: kind) : Surface.stroke,
+                        lineWidth: isSelected ? 1.5 : 1
+                    )
+            )
+            .foregroundStyle(isSelected ? Theme.accent(for: kind) : Color.primary)
+            .contentShape(RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous))
+        }
+        .buttonStyle(PressableButtonStyle())
+        .onHover { inside in
+            withAnimation(Theme.Motion.ok(Theme.Motion.quick)) { hovering = inside }
+        }
+        .accessibilityLabel(kindLabel(kind))
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }
 
@@ -633,16 +727,19 @@ struct AsyncButton<Label: View>: View {
                 isRunning = false
             }
         } label: {
-            HStack(spacing: 6) {
+            // ZStack: o rótulo invisível continua medindo a largura, então o
+            // botão NÃO muda de tamanho quando o spinner assume o lugar.
+            ZStack {
+                label
+                    .opacity(isRunning ? 0 : 1)
                 if isRunning {
                     ProgressView()
                         .progressViewStyle(.circular)
                         .controlSize(.small)
-                        .scaleEffect(0.65)
-                        .frame(width: 12, height: 12)
+                        .scaleEffect(0.7)
                 }
-                label
             }
+            .animation(Theme.Motion.ok(Theme.Motion.quick), value: isRunning)
         }
         .disabled(isRunning)
         .accessibilityValue(isRunning ? "Em andamento" : "")
@@ -686,7 +783,9 @@ struct StarsRow: View {
                 ForEach(1...maximum, id: \.self) { i in
                     Image(systemName: symbol)
                         .font(.system(size: 9))
-                        .foregroundStyle(i <= value ? color : Color.secondary.opacity(0.25))
+                        // Vazias em meia opacidade: a forma continua legível,
+                        // mas o preenchimento é o que salta aos olhos.
+                        .foregroundStyle(i <= value ? color : Color.secondary.opacity(0.5))
                 }
             }
         }
@@ -709,6 +808,8 @@ struct ShortcutRecorderField: View {
     private let onChange: (() -> Void)?
 
     @State private var isRecording = false
+    @State private var pulsing = false
+    @State private var hovering = false
 
     init(
         keyCode: Binding<UInt32>,
@@ -735,8 +836,9 @@ struct ShortcutRecorderField: View {
             } label: {
                 HStack(spacing: Theme.spacingS) {
                     Image(systemName: isRecording ? "record.circle" : "keyboard")
-                        .foregroundStyle(isRecording ? Color.red : Color.secondary)
-                    Text(isRecording ? "Pressione o atalho…" : (currentDescription.isEmpty ? placeholder : currentDescription))
+                        .foregroundStyle(isRecording ? Color.accentColor : Color.secondary)
+                        .frame(width: 16, alignment: .center)
+                    Text(isRecording ? "Pressione as teclas…" : (currentDescription.isEmpty ? placeholder : currentDescription))
                         .font(.system(size: 13, weight: isRecording ? .regular : .semibold, design: .rounded))
                         .foregroundStyle(isRecording ? Color.secondary : Color.primary)
                         .lineLimit(1)
@@ -746,14 +848,29 @@ struct ShortcutRecorderField: View {
                 .frame(minWidth: 170, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
-                        .fill(isRecording ? Color.red.opacity(0.10) : Surface.subtle)
+                        .fill(
+                            isRecording
+                            ? Color.accentColor.opacity(0.08)
+                            : (hovering ? Color.primary.opacity(0.06) : Surface.subtle)
+                        )
                 )
                 .overlay(
+                    // Gravando: borda accent que pulsa, chamando o teclado.
                     RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
-                        .strokeBorder(isRecording ? Color.red.opacity(0.6) : Surface.stroke, lineWidth: 1)
+                        .strokeBorder(
+                            isRecording
+                            ? Color.accentColor.opacity(pulsing ? 0.9 : 0.35)
+                            : Surface.stroke,
+                            lineWidth: isRecording ? 1.5 : 1
+                        )
                 )
+                .contentShape(RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
+            .onHover { inside in
+                withAnimation(Theme.Motion.ok(Theme.Motion.quick)) { hovering = inside }
+            }
+            .help("Gravar novo atalho de teclado")
             .accessibilityLabel("Gravador de atalho")
             .accessibilityValue(isRecording ? "Gravando" : currentDescription)
             .accessibilityHint("Ative e pressione a combinação de teclas desejada")
@@ -762,8 +879,10 @@ struct ShortcutRecorderField: View {
                 Button("Cancelar") { stopRecording() }
                     .buttonStyle(.link)
                     .font(Theme.captionFont)
+                    .standardTransition()
             }
         }
+        .animation(Theme.Motion.ok(Theme.Motion.standard), value: isRecording)
         .onDisappear {
             // Nunca deixa o monitor global de teclas pendurado.
             if isRecording { hotkeys.endRecordingShortcut(); isRecording = false }
@@ -772,9 +891,11 @@ struct ShortcutRecorderField: View {
 
     private func startRecording() {
         isRecording = true
+        startPulse()
         hotkeys.beginRecordingShortcut { code, mods in
             keyCode = code
             modifiers = mods
+            stopPulse()
             isRecording = false
             onChange?()
         }
@@ -782,7 +903,22 @@ struct ShortcutRecorderField: View {
 
     private func stopRecording() {
         hotkeys.endRecordingShortcut()
+        stopPulse()
         isRecording = false
+    }
+
+    private func startPulse() {
+        pulsing = false
+        // Respeita Reduzir Movimento: sem animação, a borda fica acesa fixa.
+        if let anim = Theme.Motion.ok(Theme.Motion.emphasized) {
+            withAnimation(anim.repeatForever(autoreverses: true)) { pulsing = true }
+        } else {
+            pulsing = true
+        }
+    }
+
+    private func stopPulse() {
+        withAnimation(Theme.Motion.ok(Theme.Motion.quick)) { pulsing = false }
     }
 }
 
@@ -839,6 +975,7 @@ struct FolderPickerRow: View {
                     )
 
                 Button(buttonTitle) { choose() }
+                    .help(allowsFiles ? "Escolher arquivo" : "Escolher pasta")
                 if allowsClear && !path.isEmpty {
                     Button {
                         path = ""
@@ -847,6 +984,7 @@ struct FolderPickerRow: View {
                         Image(systemName: "xmark.circle")
                     }
                     .buttonStyle(.borderless)
+                    .help("Limpar caminho")
                     .accessibilityLabel("Limpar caminho")
                 }
             }
@@ -906,8 +1044,12 @@ struct CopyableText: View {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
                     .font(.system(size: 11))
                     .foregroundStyle(copied ? Color.green : Color.secondary)
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
+            .animation(Theme.Motion.ok(Theme.Motion.quick), value: copied)
+            .help(copied ? "Copiado" : "Copiar")
             .accessibilityLabel(copied ? "Copiado" : "Copiar \(accessibilityName)")
         }
         .padding(Theme.spacingS)

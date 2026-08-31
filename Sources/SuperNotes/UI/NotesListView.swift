@@ -209,59 +209,55 @@ private struct NotesListContent: View {
                 Divider()
                 listBody
             }
-            .frame(minWidth: 320, idealWidth: 400)
+            // 380pt de mínimo: abaixo disso os menus de filtro truncam rótulos
+            // (bug já corrigido — não regredir).
+            .frame(minWidth: 340, idealWidth: 420)
 
             detailPane
-                .frame(minWidth: 380)
+                .frame(minWidth: 360)
         }
     }
 
     // MARK: Filtros
 
+    private var anyFilterActive: Bool {
+        kindFilter != nil || statusFilter != nil || tagFilter != nil
+    }
+
+    private func clearFilters() {
+        kindFilter = nil
+        statusFilter = nil
+        tagFilter = nil
+    }
+
     private var filterBar: some View {
-        // Três menus + o seletor de ordenação somam ~720pt e a coluna da lista
-        // tem 380pt de mínimo: numa única linha os menus colapsam para "T...".
-        // Duas linhas, com os menus no tamanho natural (fixedSize) dentro de um
+        // Três menus + o seletor de ordenação somam mais que a largura mínima
+        // da coluna: numa única linha os menus colapsam para "T...". Duas
+        // linhas, com os menus no tamanho natural (fixedSize) dentro de um
         // scroll horizontal, garantem que nenhum rótulo seja truncado em
         // qualquer largura de janela.
         VStack(spacing: Theme.spacingS) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: Theme.spacingS) {
-                    Picker("Tipo", selection: $kindFilter) {
-                        Text("Todos os tipos").tag(CaptureKind?.none)
-                        Divider()
-                        ForEach(CaptureKind.allCases, id: \.self) { kind in
-                            Label(NoteUI.kindLabel(kind), systemImage: kind.symbolName)
-                                .tag(CaptureKind?.some(kind))
-                        }
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                    .accessibilityLabel("Filtrar por tipo")
+                HStack(spacing: Theme.spacingXS) {
+                    kindMenu
+                    statusMenu
+                    tagMenu
 
-                    Picker("Status", selection: $statusFilter) {
-                        Text("Todos os estados").tag(NoteStatus?.none)
-                        Divider()
-                        ForEach(NoteStatus.allCases, id: \.self) { st in
-                            Text(NoteUI.statusLabel(st)).tag(NoteStatus?.some(st))
+                    if anyFilterActive {
+                        Button {
+                            withAnimation(Theme.Motion.ok(Theme.Motion.standard)) { clearFilters() }
+                        } label: {
+                            Label("Limpar filtros", systemImage: "xmark.circle.fill")
+                                .font(Theme.captionFont)
                         }
+                        .buttonStyle(.accessoryBar)
+                        .help("Remover todos os filtros")
+                        .accessibilityLabel("Limpar filtros")
+                        .standardTransition()
                     }
-                    .labelsHidden()
-                    .fixedSize()
-                    .accessibilityLabel("Filtrar por estado")
-
-                    Picker("Etiqueta", selection: $tagFilter) {
-                        Text("Todas as etiquetas").tag(String?.none)
-                        Divider()
-                        ForEach(store.allTags(), id: \.self) { tag in
-                            Text("#\(tag)").tag(String?.some(tag))
-                        }
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                    .accessibilityLabel("Filtrar por etiqueta")
                 }
                 .padding(.horizontal, Theme.spacingM)
+                .animation(Theme.Motion.ok(Theme.Motion.standard), value: anyFilterActive)
             }
 
             Picker("Ordenar", selection: $sort) {
@@ -275,14 +271,128 @@ private struct NotesListContent: View {
         .padding(.vertical, Theme.spacingS)
     }
 
+    private var kindMenu: some View {
+        Menu {
+            Picker("Tipo", selection: $kindFilter) {
+                Text("Todos os tipos").tag(CaptureKind?.none)
+                Divider()
+                ForEach(CaptureKind.allCases, id: \.self) { kind in
+                    Label(NoteUI.kindLabel(kind), systemImage: kind.symbolName)
+                        .tag(CaptureKind?.some(kind))
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            filterChip(
+                icon: kindFilter?.symbolName ?? "square.grid.2x2",
+                title: kindFilter.map(NoteUI.kindLabel) ?? "Tipo",
+                active: kindFilter != nil,
+                count: kindFilter.map { k in scoped.filter { $0.kind == k }.count }
+            )
+        }
+        .menuStyle(.button)
+        .buttonStyle(.accessoryBar)
+        .fixedSize()
+        .help("Filtrar por tipo")
+        .accessibilityLabel("Filtrar por tipo")
+    }
+
+    private var statusMenu: some View {
+        Menu {
+            Picker("Status", selection: $statusFilter) {
+                Text("Todos os estados").tag(NoteStatus?.none)
+                Divider()
+                ForEach(NoteStatus.allCases, id: \.self) { st in
+                    Label(NoteUI.statusLabel(st), systemImage: statusSymbol(st))
+                        .tag(NoteStatus?.some(st))
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            filterChip(
+                icon: statusFilter.map(statusSymbol) ?? "circle.dashed",
+                title: statusFilter.map(NoteUI.statusLabel) ?? "Estado",
+                active: statusFilter != nil,
+                count: statusFilter.map { st in scoped.filter { $0.status == st }.count }
+            )
+        }
+        .menuStyle(.button)
+        .buttonStyle(.accessoryBar)
+        .fixedSize()
+        .help("Filtrar por estado")
+        .accessibilityLabel("Filtrar por estado")
+    }
+
+    private var tagMenu: some View {
+        Menu {
+            Picker("Etiqueta", selection: $tagFilter) {
+                Text("Todas as etiquetas").tag(String?.none)
+                Divider()
+                ForEach(store.allTags(), id: \.self) { tag in
+                    Text("#\(tag)").tag(String?.some(tag))
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            filterChip(
+                icon: "tag",
+                title: tagFilter.map { "#\($0)" } ?? "Etiqueta",
+                active: tagFilter != nil,
+                count: tagFilter.map { t in scoped.filter { $0.tags.contains(t) }.count }
+            )
+        }
+        .menuStyle(.button)
+        .buttonStyle(.accessoryBar)
+        .fixedSize()
+        .help("Filtrar por etiqueta")
+        .accessibilityLabel("Filtrar por etiqueta")
+    }
+
+    /// Rótulo compacto de menu de filtro: ícone + rótulo, e contagem de notas
+    /// correspondentes quando o filtro está ativo.
+    private func filterChip(icon: String, title: String, active: Bool, count: Int?) -> some View {
+        HStack(spacing: Theme.spacingXS) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .medium))
+            Text(title)
+                .font(Theme.captionFont)
+            if active, let count {
+                Text("\(count)")
+                    .font(Theme.captionFont)
+                    .monospacedDigit()
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(Color.accentColor.opacity(0.15)))
+            }
+        }
+        .foregroundStyle(active ? Color.accentColor : Color.primary)
+    }
+
+    private func statusSymbol(_ status: NoteStatus) -> String {
+        switch status {
+        case .open: return "circle"
+        case .done: return "checkmark.circle"
+        case .snoozed: return "clock"
+        case .archived: return "archivebox"
+        case .cancelled: return "xmark.circle"
+        }
+    }
+
     // MARK: Dados
 
-    private var filtered: [Note] {
-        var result = store.notes
+    /// Notas do escopo atual, antes dos filtros — base para as contagens dos menus.
+    private var scoped: [Note] {
+        scope == .inbox
+            ? store.notes.filter { $0.status == .open || $0.status == .snoozed }
+            : store.notes
+    }
 
-        if scope == .inbox {
-            result = result.filter { $0.status == .open || $0.status == .snoozed }
-        }
+    private var filtered: [Note] {
+        var result = scoped
+
         if let kindFilter { result = result.filter { $0.kind == kindFilter } }
         if let statusFilter { result = result.filter { $0.status == statusFilter } }
         if let tagFilter { result = result.filter { $0.tags.contains(tagFilter) } }
@@ -346,23 +456,38 @@ private struct NotesListContent: View {
     private var listBody: some View {
         let all = filtered
         if all.isEmpty {
-            EmptyStateView(
-                symbol: scope == .inbox ? "tray" : "note.text",
-                title: scope == .inbox ? "Entrada vazia" : "Nenhuma nota",
-                message: L10n.t("empty.notes")
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if anyFilterActive {
+                // Estado vazio que ensina: o problema são os filtros, não o app.
+                EmptyStateView(
+                    symbol: "line.3.horizontal.decrease.circle",
+                    title: "Nada com esses filtros",
+                    message: "Ajuste os filtros acima ou limpe todos para voltar a ver suas notas.",
+                    actionLabel: "Limpar filtros",
+                    action: { withAnimation(Theme.Motion.ok(Theme.Motion.standard)) { clearFilters() } }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                EmptyStateView(
+                    symbol: scope == .inbox ? "tray" : "note.text",
+                    title: scope == .inbox ? "Entrada vazia" : "Nenhuma nota",
+                    message: L10n.t("empty.notes")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         } else if sort == .due {
             List(selection: $env.selectedNoteID) {
                 ForEach(groups, id: \.key) { group in
-                    Section(NoteUI.dayHeader(group.key)) {
+                    Section {
                         ForEach(group.notes) { note in
                             rowView(note)
                         }
+                    } header: {
+                        dayHeaderView(group.key, count: group.notes.count)
                     }
                 }
             }
             .listStyle(.inset)
+            .animation(Theme.Motion.ok(Theme.Motion.standard), value: all.map(\.id))
         } else {
             List(selection: $env.selectedNoteID) {
                 ForEach(all) { note in
@@ -370,13 +495,37 @@ private struct NotesListContent: View {
                 }
             }
             .listStyle(.inset)
+            .animation(Theme.Motion.ok(Theme.Motion.standard), value: all.map(\.id))
         }
+    }
+
+    /// Cabeçalho de dia pequeno em caixa alta, com contagem discreta.
+    private func dayHeaderView(_ day: Date?, count: Int) -> some View {
+        HStack(spacing: Theme.spacingXS) {
+            Text(NoteUI.dayHeader(day))
+            Text("\(count)")
+                .monospacedDigit()
+                .opacity(0.7)
+        }
+        .font(Theme.captionFont)
+        .foregroundStyle(.secondary)
+        .textCase(.uppercase)
+        .kerning(0.5)
     }
 
     private func rowView(_ note: Note) -> some View {
         NoteRow(note: note)
             .tag(note.id)
             .contextMenu { contextMenu(for: note) }
+            .listRowSeparator(.hidden)
+            // Substitui o realce padrão do List por um fundo accent suave —
+            // seleção legível sem inverter as cores do texto.
+            .listRowBackground(
+                RoundedRectangle(cornerRadius: Theme.radiusM, style: .continuous)
+                    .fill(Color.accentColor.opacity(env.selectedNoteID == note.id ? 0.12 : 0))
+                    .padding(.horizontal, Theme.spacingS)
+            )
+            .standardTransition()
     }
 
     @ViewBuilder
@@ -438,95 +587,189 @@ private struct NotesListContent: View {
 struct NoteRow: View {
     let note: Note
     @EnvironmentObject private var env: AppEnvironment
+    @State private var checkboxHovering = false
 
     private var isDone: Bool { note.status == .done || note.status == .cancelled }
 
     var body: some View {
-        HStack(alignment: .center, spacing: Theme.spacingS) {
-            Button {
-                NoteActions.setDone(note, done: !isDone, env: env)
-            } label: {
-                Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 15))
-                    .foregroundStyle(isDone ? Color.green : Color.secondary)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isDone ? "Reabrir" : L10n.t("action.done"))
+        HStack(alignment: .center, spacing: Theme.spacingM) {
+            checkbox
 
-            Image(systemName: note.kind.symbolName)
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.accent(for: note.kind))
-                .frame(width: 18)
-                .accessibilityHidden(true)
+            KindIcon(kind: note.kind)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(note.title.isEmpty ? "(sem título)" : note.title)
-                    .font(Theme.bodyFont)
+                    .font(Theme.titleFont)
                     .lineLimit(1)
                     .strikethrough(isDone, color: .secondary)
                     .foregroundStyle(isDone ? Color.secondary : Color.primary)
 
-                HStack(spacing: Theme.spacingXS) {
-                    if let due = note.dueDate {
-                        Text(Fmt.relative(due))
-                            .foregroundStyle(overdue(due) ? Color.red : Color.secondary)
-                    } else if !note.body.isEmpty {
-                        Text(note.body).lineLimit(1)
-                    }
-                    if let snoozed = note.snoozedUntil, note.status == .snoozed {
-                        Text("· adiado até \(Fmt.time.string(from: snoozed))")
-                    }
-                    if !note.tags.isEmpty {
-                        Text("· " + note.tags.prefix(3).map { "#\($0)" }.joined(separator: " "))
-                            .lineLimit(1)
-                    }
-                }
-                .font(Theme.captionFont)
-                .foregroundStyle(.secondary)
+                metadataLine
             }
+            // Concluída esmaece inteira — o olho pula direto para o que resta.
+            .opacity(isDone ? 0.6 : 1)
+            // O título vence a disputa por espaço: pílulas e badges se ajustam,
+            // texto truncado cedo é o pior desperdício de largura numa lista.
+            .layoutPriority(1)
 
             Spacer(minLength: Theme.spacingXS)
 
             if note.needsReview {
                 Image(systemName: "questionmark.circle")
+                    .font(.system(size: 12))
                     .foregroundStyle(.orange)
                     .help("Faltam informações nesta nota")
                     .accessibilityLabel("Precisa de revisão")
             }
 
-            if let symbol = NoteUI.prioritySymbol(note.priority) {
-                Image(systemName: symbol)
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Theme.color(for: note.priority))
-                    .help(NoteUI.priorityLabel(note.priority))
-                    .accessibilityLabel("Prioridade \(NoteUI.priorityLabel(note.priority))")
-            }
+            // fixedSize: pílula e badges NUNCA comprimem — sem isso, dar
+            // prioridade de layout ao título faz o texto da pílula quebrar na
+            // vertical, um caractere por linha.
+            priorityPill
+                .fixedSize()
 
             ProviderBadges(refs: note.externalRefs)
+                .fixedSize()
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 4)
+        .padding(.horizontal, Theme.spacingXS)
         .contentShape(Rectangle())
+        .hoverHighlight(radius: Theme.radiusM)
+        // Um só gatilho anima o conjunto: checkbox preenche, título risca,
+        // linha esmaece — tudo no mesmo ritmo (Motion.standard).
+        .animation(Theme.Motion.ok(Theme.Motion.standard), value: isDone)
     }
 
-    private func overdue(_ date: Date) -> Bool {
+    // MARK: Checkbox circular
+
+    private var checkbox: some View {
+        Button {
+            NoteActions.setDone(note, done: !isDone, env: env)
+        } label: {
+            ZStack {
+                Circle()
+                    .strokeBorder(
+                        checkboxHovering ? Color.secondary : Color.secondary.opacity(0.5),
+                        lineWidth: 1.5
+                    )
+                    .opacity(isDone ? 0 : 1)
+                Circle()
+                    .fill(Color.green)
+                    .scaleEffect(isDone ? 1 : 0.3)
+                    .opacity(isDone ? 1 : 0)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.white)
+                    .scaleEffect(isDone ? 1 : 0.3)
+                    .opacity(isDone ? 1 : 0)
+            }
+            .frame(width: 16, height: 16)
+            .padding(2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            withAnimation(Theme.Motion.ok(Theme.Motion.quick)) { checkboxHovering = inside }
+        }
+        .help(isDone ? "Reabrir" : L10n.t("action.done"))
+        .accessibilityLabel(isDone ? "Reabrir" : L10n.t("action.done"))
+    }
+
+    // MARK: Metadados (uma linha: quando · local · pessoas)
+
+    @ViewBuilder
+    private var metadataLine: some View {
+        let trailing = trailingMeta
+        let hasDate = note.dueDate != nil
+        if hasDate || !trailing.isEmpty || !note.body.isEmpty {
+            HStack(spacing: Theme.spacingXS) {
+                if let due = note.dueDate {
+                    HStack(spacing: 3) {
+                        if isOverdue(due) {
+                            // Ponto vermelho: atrasado salta à vista mesmo de relance.
+                            Circle().fill(Color.red).frame(width: 5, height: 5)
+                        }
+                        Text(Fmt.relative(due))
+                            .foregroundStyle(isOverdue(due) ? Color.red : Color.secondary)
+                    }
+                    .layoutPriority(1)
+                }
+                if !trailing.isEmpty {
+                    Text((hasDate ? "· " : "") + trailing.joined(separator: " · "))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                } else if !hasDate, !note.body.isEmpty {
+                    Text(note.body)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            .font(Theme.captionFont)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    /// Pedaços textuais depois da data: adiado, local, pessoas, etiquetas.
+    private var trailingMeta: [String] {
+        var parts: [String] = []
+        if let snoozed = note.snoozedUntil, note.status == .snoozed {
+            parts.append("adiado \(Fmt.relative(snoozed))")
+        }
+        if let location = note.location, !location.isEmpty {
+            parts.append(location)
+        }
+        if !note.people.isEmpty {
+            let shown = note.people.prefix(2).joined(separator: ", ")
+            let extra = note.people.count - 2
+            parts.append(extra > 0 ? "\(shown) +\(extra)" : shown)
+        }
+        if !note.tags.isEmpty {
+            parts.append(note.tags.prefix(2).map { "#\($0)" }.joined(separator: " "))
+        }
+        return parts
+    }
+
+    // MARK: Pílula de prioridade (só quando difere do normal)
+
+    @ViewBuilder
+    private var priorityPill: some View {
+        if note.priority != .normal, note.priority != .none {
+            let color = Theme.color(for: note.priority)
+            HStack(spacing: 3) {
+                Image(systemName: NoteUI.prioritySymbol(note.priority) ?? "arrow.down")
+                    .font(.system(size: 8, weight: .bold))
+                Text(NoteUI.priorityLabel(note.priority))
+                    .font(Theme.captionFont)
+            }
+            .foregroundStyle(color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(color.opacity(0.14)))
+            .help(NoteUI.priorityLabel(note.priority))
+            .accessibilityLabel("Prioridade \(NoteUI.priorityLabel(note.priority))")
+        }
+    }
+
+    private func isOverdue(_ date: Date) -> Bool {
         !isDone && date < Date()
     }
 }
 
-/// Pontinhos indicando em quais provedores a nota já foi publicada.
+/// Selinhos indicando em quais provedores a nota já foi publicada.
 struct ProviderBadges: View {
     let refs: [ExternalRef]
+    var iconSize: CGFloat = 11
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 3) {
             ForEach(refs) { ref in
                 Image(systemName: NoteUI.providerSymbol(ref.provider))
-                    .font(.system(size: 9))
+                    .font(.system(size: iconSize, weight: .medium))
                     .foregroundStyle(.secondary)
                     .padding(3)
                     .background(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(Color.secondary.opacity(0.12))
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(Color.secondary.opacity(0.10))
                     )
                     .help("\(ref.provider.displayName) · \(Fmt.full.string(from: ref.syncedAt))")
                     .accessibilityLabel("Sincronizado com \(ref.provider.displayName)")

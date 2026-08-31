@@ -4,6 +4,9 @@ import AppKit
 // Tela de Ajustes: TabView com as 7 abas de `SettingsTab`.
 // Cada aba recebe os serviços de que precisa como @ObservedObject para
 // receber os @Published (progresso de download, estados de autorização…).
+//
+// Sistema visual: toda seção vive num SectionCard; controles à direita via
+// SettingRow; estados sempre como Badge; animações só via Theme.Motion.
 
 @MainActor
 struct SettingsView: View {
@@ -46,7 +49,8 @@ struct SettingsView: View {
 
 // MARK: - Utilidades locais
 
-/// Envelope de rolagem comum a todas as abas.
+/// Envelope de rolagem comum a todas as abas. Limita a largura da coluna
+/// para o texto não esticar demais em janelas largas.
 private struct SettingsScroll<Content: View>: View {
     let content: Content
     init(@ViewBuilder content: () -> Content) { self.content = content() }
@@ -56,9 +60,17 @@ private struct SettingsScroll<Content: View>: View {
                 content
             }
             .padding(Theme.spacingL)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: 880, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
         }
     }
+}
+
+/// Cores de superfície locais (espelham as usadas pelos componentes).
+private enum Surf {
+    static var card: Color { Color(nsColor: .controlBackgroundColor) }
+    static var stroke: Color { Color(nsColor: .separatorColor) }
+    static var subtle: Color { Color(nsColor: .windowBackgroundColor) }
 }
 
 @MainActor
@@ -98,6 +110,232 @@ private func minutesLabel(_ m: Int) -> String {
     }
 }
 
+/// Nome em português do tipo de captura (local — `CaptureKind` é do contrato).
+private func kindDisplayName(_ kind: CaptureKind) -> String {
+    switch kind {
+    case .reminder: return "Lembrete"
+    case .task: return "Tarefa"
+    case .event: return "Compromisso"
+    case .note: return "Nota"
+    case .idea: return "Ideia"
+    case .list: return "Lista"
+    case .meeting: return "Reunião"
+    }
+}
+
+/// Linha padrão de status: badge + resumo à esquerda, ação à direita.
+/// Usada pelos blocos de prontidão (Whisper, LLM, Acessibilidade).
+@MainActor
+private struct StatusSummaryRow<Trailing: View>: View {
+    let state: TargetAuthState
+    let summary: String
+    let issue: String?
+    private let trailing: Trailing
+
+    init(state: TargetAuthState, summary: String, issue: String? = nil, @ViewBuilder trailing: () -> Trailing) {
+        self.state = state
+        self.summary = summary
+        self.issue = issue
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Theme.spacingM) {
+            VStack(alignment: .leading, spacing: 4) {
+                authBadge(for: state)
+                Text(summary)
+                    .font(Theme.captionFont)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let issue, !issue.isEmpty {
+                    Label(issue, systemImage: "exclamationmark.triangle.fill")
+                        .font(Theme.captionFont)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: Theme.spacingS)
+            trailing
+        }
+        .animation(Theme.Motion.ok(Theme.Motion.standard), value: state)
+    }
+}
+
+/// Barra de download fina (4 pt) com porcentagem em dígito tabular e botão
+/// de cancelar que só aparece quando o mouse está sobre a linha.
+@MainActor
+private struct ThinDownloadBar: View {
+    let progress: ProgressState
+    var title: String?
+    var onCancel: (() -> Void)?
+
+    @State private var hovering = false
+
+    private var isIndeterminate: Bool { progress.fraction < 0 }
+    private var clamped: Double { min(max(progress.fraction, 0), 1) }
+    private var label: String {
+        if let title, !title.isEmpty { return title }
+        return progress.message.isEmpty ? "Baixando…" : progress.message
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: Theme.spacingS) {
+                Text(label)
+                    .font(Theme.captionFont)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: Theme.spacingS)
+                if !isIndeterminate {
+                    Text("\(Int((clamped * 100).rounded()))%")
+                        .font(Theme.captionFont)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                if let onCancel {
+                    Button(action: onCancel) {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .opacity(hovering ? 1 : 0)
+                    .help("Cancelar download")
+                    .accessibilityLabel("Cancelar download")
+                }
+            }
+
+            if isIndeterminate {
+                ProgressView()
+                    .progressViewStyle(.linear)
+                    .controlSize(.small)
+            } else {
+                // Trilha custom: mais fina e discreta que a ProgressView padrão.
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule(style: .continuous)
+                            .fill(Color.primary.opacity(0.08))
+                        Capsule(style: .continuous)
+                            .fill(Color.accentColor)
+                            .frame(width: max(4, geo.size.width * CGFloat(clamped)))
+                    }
+                }
+                .frame(height: 4)
+                .animation(Theme.Motion.ok(Theme.Motion.standard), value: clamped)
+            }
+        }
+        .onHover { inside in
+            withAnimation(Theme.Motion.ok(Theme.Motion.quick)) { hovering = inside }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(label)
+        .accessibilityValue(isIndeterminate ? "Em andamento" : "\(Int((clamped * 100).rounded())) por cento")
+    }
+}
+
+/// Moldura comum aos cartões de modelo (Whisper e LLM): o ativo ganha fundo
+/// accent a 8%, o recomendado uma borda accent sutil de 1,5 pt, e todos
+/// respondem ao hover — a mesma gramática visual nas duas abas.
+private struct ModelCardChrome: ViewModifier {
+    let isActive: Bool
+    let isRecommended: Bool
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .padding(Theme.spacingM)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.radiusM, style: .continuous)
+                    .fill(fill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.radiusM, style: .continuous)
+                    .strokeBorder(stroke, lineWidth: (isActive || isRecommended) ? 1.5 : 1)
+            )
+            .onHover { inside in
+                withAnimation(Theme.Motion.ok(Theme.Motion.quick)) { hovering = inside }
+            }
+    }
+
+    private var fill: Color {
+        if isActive { return Color.accentColor.opacity(0.08) }
+        if hovering { return Color.primary.opacity(0.04) }
+        return Surf.subtle
+    }
+
+    private var stroke: Color {
+        if isActive { return Color.accentColor }
+        if isRecommended { return Color.accentColor.opacity(hovering ? 0.6 : 0.4) }
+        return hovering ? Color.primary.opacity(0.18) : Surf.stroke
+    }
+}
+
+private extension View {
+    func modelCardChrome(isActive: Bool, isRecommended: Bool) -> some View {
+        modifier(ModelCardChrome(isActive: isActive, isRecommended: isRecommended))
+    }
+}
+
+/// Botão destrutivo em dois passos, sem NSAlert: o primeiro clique arma a
+/// confirmação (que se desarma sozinha em 4 s), o segundo executa.
+@MainActor
+private struct ConfirmDestructiveButton: View {
+    let title: String
+    let confirmTitle: String
+    var discreet: Bool = false
+    var accessibilityName: String?
+    let action: () -> Void
+
+    @State private var confirming = false
+    @State private var revertTask: Task<Void, Never>?
+
+    var body: some View {
+        HStack(spacing: Theme.spacingS) {
+            if confirming {
+                Button(confirmTitle, role: .destructive) {
+                    revertTask?.cancel()
+                    confirming = false
+                    action()
+                }
+                .standardTransition()
+                Button("Cancelar") { disarm() }
+                    .buttonStyle(.link)
+                    .font(Theme.captionFont)
+            } else {
+                // Discreto: só texto vermelho, sem moldura chamando atenção.
+                Group {
+                    if discreet {
+                        Button(title, role: .destructive) { arm() }
+                            .buttonStyle(.borderless)
+                    } else {
+                        Button(title, role: .destructive) { arm() }
+                    }
+                }
+            }
+        }
+        .animation(Theme.Motion.ok(Theme.Motion.quick), value: confirming)
+        .accessibilityLabel(accessibilityName ?? title)
+        .onDisappear { revertTask?.cancel() }
+    }
+
+    private func arm() {
+        confirming = true
+        revertTask?.cancel()
+        revertTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(Theme.Motion.ok(Theme.Motion.quick)) { confirming = false }
+        }
+    }
+
+    private func disarm() {
+        revertTask?.cancel()
+        confirming = false
+    }
+}
+
 // MARK: - Aba 1 · Transcrição
 
 @MainActor
@@ -131,32 +369,27 @@ private struct TranscriptionSettingsTab: View {
                     }
                     .labelsHidden()
                     .frame(minWidth: 260)
+                    .accessibilityLabel("Motor de transcrição")
                 }
 
                 Divider()
 
-                HStack(alignment: .top, spacing: Theme.spacingM) {
-                    if let readiness {
-                        VStack(alignment: .leading, spacing: 4) {
-                            authBadge(for: readiness.isReady ? .authorized : .notConfigured)
-                            Text(readiness.summary)
-                                .font(Theme.captionFont)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            if let issue = readiness.blockingIssue {
-                                Text(issue)
-                                    .font(Theme.captionFont)
-                                    .foregroundStyle(.orange)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                    } else {
+                if let readiness {
+                    StatusSummaryRow(
+                        state: readiness.isReady ? .authorized : .notConfigured,
+                        summary: readiness.summary,
+                        issue: readiness.blockingIssue
+                    ) {
+                        AsyncButton("Verificar", systemImage: "arrow.clockwise") { await refreshReadiness() }
+                    }
+                } else {
+                    HStack(alignment: .top, spacing: Theme.spacingM) {
                         Text(isCheckingReadiness ? "Verificando…" : "Estado ainda não verificado.")
                             .font(Theme.captionFont)
                             .foregroundStyle(.secondary)
+                        Spacer(minLength: Theme.spacingS)
+                        AsyncButton("Verificar", systemImage: "arrow.clockwise") { await refreshReadiness() }
                     }
-                    Spacer(minLength: Theme.spacingS)
-                    AsyncButton("Verificar", systemImage: "arrow.clockwise") { await refreshReadiness() }
                 }
             }
 
@@ -189,6 +422,7 @@ private struct TranscriptionSettingsTab: View {
                             .monospacedDigit()
                     }
                 }
+                .standardTransition()
             } else {
                 SectionCard("Reconhecimento da Apple", systemImage: "apple.logo") {
                     Text("O motor da Apple não usa modelos baixados. Ele exige permissão de Reconhecimento de Fala e a qualidade em português é boa para frases curtas, mas cai em áudios longos ou com ruído.")
@@ -196,6 +430,7 @@ private struct TranscriptionSettingsTab: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                .standardTransition()
             }
 
             SectionCard("Qualidade e desempenho", systemImage: "slider.horizontal.3") {
@@ -207,6 +442,7 @@ private struct TranscriptionSettingsTab: View {
                     }
                     .labelsHidden()
                     .frame(minWidth: 220)
+                    .accessibilityLabel("Idioma falado")
                 }
 
                 Divider()
@@ -280,9 +516,12 @@ private struct TranscriptionSettingsTab: View {
                 if transcription.progress.isActive {
                     Divider()
                     ProgressBarRow(transcription.progress, title: "Transcrevendo")
+                        .standardTransition()
                 }
             }
+            .animation(Theme.Motion.ok(Theme.Motion.standard), value: transcription.progress.isActive)
         }
+        .animation(Theme.Motion.ok(Theme.Motion.standard), value: store.settings.transcriptionEngine)
         .task { @MainActor in await refreshReadiness() }
     }
 
@@ -309,7 +548,8 @@ private struct TranscriptionSettingsTab: View {
     }
 }
 
-/// Cartão de um modelo Whisper: nome, tamanho, trade-off, estado e ações.
+/// Cartão de um modelo Whisper: nome forte, tamanho e trade-off em caption,
+/// estado como Badge, download com barra fina e Apagar discreto.
 @MainActor
 private struct WhisperModelCard: View {
     let info: WhisperModelInfo
@@ -320,8 +560,6 @@ private struct WhisperModelCard: View {
     let onDownload: () async -> Void
     let onCancel: () -> Void
     let onDelete: () -> Void
-
-    @State private var confirmingDelete = false
 
     private var isDownloading: Bool { progress?.isActive == true }
 
@@ -335,16 +573,18 @@ private struct WhisperModelCard: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                 if info.recommended {
-                    Badge("Recomendado", systemImage: "star.fill", color: .accentColor, filled: true)
+                    Badge("Recomendado", systemImage: "star.fill", color: .accentColor)
                 }
                 Spacer(minLength: Theme.spacingS)
                 if isDownloaded {
                     Badge("Baixado", systemImage: "checkmark.circle.fill", color: .green)
-                } else {
+                } else if !isDownloading {
+                    // Continua visível mesmo quando ativo: avisa que o modelo
+                    // escolhido ainda não está no disco.
                     Badge("Não baixado", systemImage: "arrow.down.circle", color: .gray)
                 }
                 if isActive {
-                    Badge("Em uso", systemImage: "checkmark", color: .blue, filled: true)
+                    Badge("Em uso", systemImage: "checkmark", color: .accentColor, filled: true)
                 }
             }
 
@@ -354,50 +594,37 @@ private struct WhisperModelCard: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             if let progress, progress.isActive {
-                ProgressBarRow(progress, title: "Baixando \(info.displayName)", onCancel: onCancel)
+                ThinDownloadBar(progress: progress,
+                                title: progress.message.isEmpty ? "Baixando \(info.displayName)…" : nil,
+                                onCancel: onCancel)
+                    .standardTransition()
             }
 
-            HStack(spacing: Theme.spacingS) {
-                if isDownloading {
-                    Button("Cancelar", role: .cancel, action: onCancel)
-                } else if isDownloaded {
-                    if !isActive {
-                        Button("Usar este", action: onUse)
+            if !isDownloading {
+                HStack(spacing: Theme.spacingS) {
+                    if isDownloaded {
+                        if !isActive {
+                            Button("Usar este", action: onUse)
+                                .buttonStyle(.borderedProminent)
+                        }
+                        ConfirmDestructiveButton(
+                            title: L10n.t("action.delete"),
+                            confirmTitle: "Confirmar exclusão",
+                            discreet: true,
+                            accessibilityName: "Apagar modelo \(info.displayName)",
+                            action: onDelete
+                        )
+                    } else {
+                        AsyncButton(L10n.t("action.download"), systemImage: "arrow.down.circle", action: onDownload)
                             .buttonStyle(.borderedProminent)
                     }
-                    Button(confirmingDelete ? "Confirmar exclusão" : L10n.t("action.delete"), role: .destructive) {
-                        if confirmingDelete {
-                            onDelete()
-                            confirmingDelete = false
-                        } else {
-                            confirmingDelete = true
-                        }
-                    }
-                    .accessibilityLabel("Apagar modelo \(info.displayName)")
-                    if confirmingDelete {
-                        Button("Não apagar") { confirmingDelete = false }
-                            .buttonStyle(.link)
-                    }
-                } else {
-                    AsyncButton(L10n.t("action.download"), systemImage: "arrow.down.circle", action: onDownload)
-                        .buttonStyle(.borderedProminent)
+                    Spacer()
                 }
-                Spacer()
             }
         }
-        .padding(Theme.spacingM)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
-                .fill(info.recommended ? Color.accentColor.opacity(0.07) : Color(nsColor: .windowBackgroundColor))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
-                .strokeBorder(
-                    isActive ? Color.accentColor : (info.recommended ? Color.accentColor.opacity(0.45) : Color(nsColor: .separatorColor)),
-                    lineWidth: isActive ? 1.6 : 1
-                )
-        )
+        .animation(Theme.Motion.ok(Theme.Motion.standard), value: isDownloading)
+        .animation(Theme.Motion.ok(Theme.Motion.standard), value: isActive)
+        .modelCardChrome(isActive: isActive, isRecommended: info.recommended)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Modelo \(info.displayName), \(Fmt.bytes(info.approxBytes)), \(isDownloaded ? "baixado" : "não baixado")")
     }
@@ -405,10 +632,14 @@ private struct WhisperModelCard: View {
 
 // MARK: - Aba 2 · Inteligência
 
-private struct ExtractionTestOutcome {
+/// Frase de exemplo do teste — cobre verbo + data relativa + hora explícita.
+/// Fica no escopo do arquivo para poder inicializar o @State sem isolamento.
+private let defaultTestSentence = "Lembra de ligar pro dentista amanhã às 15h para remarcar a consulta"
+
+private struct ExtractionTestOutcome: Equatable {
     var title: String
-    var whenText: String
-    var kindText: String
+    var whenText: String?
+    var kind: CaptureKind
     var phrase: String?
     var confidence: Double
     var elapsed: TimeInterval
@@ -422,9 +653,7 @@ private struct IntelligenceSettingsTab: View {
 
     @State private var testOutcome: ExtractionTestOutcome?
     @State private var testError: String?
-
-    /// Frase de exemplo do teste — cobre verbo + data relativa + hora explícita.
-    private let sampleSentence = "Lembra de ligar pro dentista amanhã às 15h para remarcar a consulta"
+    @State private var testSentence = defaultTestSentence
 
     private var isOllama: Bool { store.settings.llmBackend == .ollama }
 
@@ -440,6 +669,7 @@ private struct IntelligenceSettingsTab: View {
                     }
                     .labelsHidden()
                     .frame(minWidth: 300)
+                    .accessibilityLabel("Motor de linguagem")
                 }
 
                 if store.settings.llmBackend != .none {
@@ -474,27 +704,18 @@ private struct IntelligenceSettingsTab: View {
                                     }
                                 }
                                 .frame(maxWidth: 130)
+                                .help("Escolher entre os modelos já instalados")
                             }
                         }
                     }
 
                     Divider()
 
-                    HStack(alignment: .top, spacing: Theme.spacingM) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            authBadge(for: llm.readinessState.isReady ? .authorized : .notConfigured)
-                            Text(llm.readinessState.summary)
-                                .font(Theme.captionFont)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            if let issue = llm.readinessState.blockingIssue {
-                                Text(issue)
-                                    .font(Theme.captionFont)
-                                    .foregroundStyle(.orange)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        Spacer(minLength: Theme.spacingS)
+                    StatusSummaryRow(
+                        state: llm.readinessState.isReady ? .authorized : .notConfigured,
+                        summary: llm.readinessState.summary,
+                        issue: llm.readinessState.blockingIssue
+                    ) {
                         AsyncButton("Verificar", systemImage: "arrow.clockwise") { await llm.refreshReadiness() }
                     }
 
@@ -507,6 +728,7 @@ private struct IntelligenceSettingsTab: View {
                             CopyableText("brew install ollama && brew services start ollama",
                                          monospaced: true, lineLimit: 1, accessibilityName: "comando de instalação")
                         }
+                        .standardTransition()
                     }
                 }
             }
@@ -516,7 +738,10 @@ private struct IntelligenceSettingsTab: View {
                             subtitle: "Todos rodam localmente. Escolha pelo equilíbrio entre qualidade em português e velocidade.",
                             systemImage: "square.stack.3d.up") {
                     if llm.isPulling {
-                        ProgressBarRow(llm.pullProgress, title: "Baixando modelo", onCancel: { llm.cancelPull() })
+                        ThinDownloadBar(progress: llm.pullProgress,
+                                        title: llm.pullProgress.message.isEmpty ? "Baixando modelo…" : nil,
+                                        onCancel: { llm.cancelPull() })
+                            .standardTransition()
                         Divider()
                     }
                     ForEach(LLMService.catalog, id: \.id) { info in
@@ -536,6 +761,7 @@ private struct IntelligenceSettingsTab: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                .animation(Theme.Motion.ok(Theme.Motion.standard), value: llm.isPulling)
 
                 SectionCard("Parâmetros", systemImage: "dial.medium") {
                     SettingRow("Temperatura", description: "Extração de dados pede valores baixos. 0,1 é o padrão.") {
@@ -576,16 +802,27 @@ private struct IntelligenceSettingsTab: View {
                 }
 
                 SectionCard("Testar extração",
-                            subtitle: "Roda o modelo com uma frase de exemplo e mostra o que ele entendeu.",
+                            subtitle: "Edite a frase, rode o modelo e veja a nota que ele criaria.",
                             systemImage: "checkmark.seal") {
-                    CopyableText(sampleSentence, accessibilityName: "frase de exemplo")
+                    TextField("Fale algo como “reunião com a Ana sexta às 10h”",
+                              text: $testSentence, axis: .vertical)
+                        .lineLimit(1...3)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("Frase de teste")
 
                     HStack(spacing: Theme.spacingS) {
                         AsyncButton("Testar extração", systemImage: "play.fill") { await runTest() }
                             .buttonStyle(.borderedProminent)
+                            .disabled(testSentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        if testSentence != defaultTestSentence {
+                            Button("Frase de exemplo") { testSentence = defaultTestSentence }
+                                .buttonStyle(.link)
+                                .font(Theme.captionFont)
+                        }
                         if testOutcome != nil || testError != nil {
                             Button("Limpar") { testOutcome = nil; testError = nil }
                                 .buttonStyle(.link)
+                                .font(Theme.captionFont)
                         }
                         Spacer()
                     }
@@ -606,57 +843,25 @@ private struct IntelligenceSettingsTab: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(Theme.spacingM)
                         .background(
-                            RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
+                            RoundedRectangle(cornerRadius: Theme.radiusM, style: .continuous)
                                 .fill(Color.orange.opacity(0.10))
                         )
+                        .standardTransition()
                     }
 
                     if let outcome = testOutcome {
-                        VStack(alignment: .leading, spacing: 6) {
-                            resultLine("Título", outcome.title)
-                            resultLine("Quando", outcome.whenText)
-                            resultLine("Tipo", outcome.kindText)
-                            if let phrase = outcome.phrase, !phrase.isEmpty {
-                                resultLine("Expressão temporal copiada", "“\(phrase)”")
-                            }
-                            resultLine("Confiança", String(format: "%.0f%%", outcome.confidence * 100))
-                            Divider()
-                            HStack(spacing: 6) {
-                                Image(systemName: "timer").foregroundStyle(.secondary)
-                                Text(String(format: "Levou %.2f s", outcome.elapsed))
-                                    .font(Theme.captionFont)
-                                    .monospacedDigit()
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(Theme.spacingM)
-                        .background(
-                            RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
-                                .fill(Color.green.opacity(0.09))
-                        )
+                        ExtractionNotePreview(outcome: outcome)
+                            .standardTransition()
                     }
                 }
+                .animation(Theme.Motion.ok(Theme.Motion.standard), value: testOutcome)
+                .animation(Theme.Motion.ok(Theme.Motion.standard), value: testError)
             }
         }
+        .animation(Theme.Motion.ok(Theme.Motion.standard), value: store.settings.llmBackend)
         .task { @MainActor in
             if store.settings.llmBackend != .none { await llm.refreshReadiness() }
         }
-    }
-
-    private func resultLine(_ label: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Theme.spacingS) {
-            Text(label)
-                .font(Theme.captionFont)
-                .foregroundStyle(.secondary)
-                .frame(width: 190, alignment: .leading)
-            Text(value)
-                .font(Theme.bodyFont)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .accessibilityElement(children: .combine)
     }
 
     private var activeModelID: String {
@@ -683,30 +888,32 @@ private struct IntelligenceSettingsTab: View {
     private func runTest() async {
         testError = nil
         testOutcome = nil
+        let sentence = testSentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sentence.isEmpty else { return }
         let now = Date()
         let started = Date()
         do {
-            let intent = try await env.intentExtractor.extractIntent(transcript: sampleSentence, now: now)
+            let intent = try await env.intentExtractor.extractIntent(transcript: sentence, now: now)
             let elapsed = Date().timeIntervalSince(started)
 
             // O DateParser é quem resolve datas — a LLM só descreve.
             let s = store.settings
             let parser = DateParser(now: now, defaultHour: s.defaultTimeOfDayHour, defaultMinute: s.defaultTimeOfDayMinute)
-            let resolved = parser.resolve(intent.when) ?? parser.parse(sampleSentence)
+            let resolved = parser.resolve(intent.when) ?? parser.parse(sentence)
 
-            let whenText: String
+            let whenText: String?
             if let resolved {
                 whenText = resolved.isAllDay
                     ? "\(Fmt.weekdayLong.string(from: resolved.date)) (dia inteiro)"
                     : Fmt.full.string(from: resolved.date)
             } else {
-                whenText = "não identificado"
+                whenText = nil
             }
 
             testOutcome = ExtractionTestOutcome(
                 title: intent.title.isEmpty ? "(vazio)" : intent.title,
                 whenText: whenText,
-                kindText: kindDisplayName(intent.kind),
+                kind: intent.kind,
                 phrase: intent.when.phrase,
                 confidence: intent.confidence,
                 elapsed: elapsed
@@ -719,16 +926,71 @@ private struct IntelligenceSettingsTab: View {
     }
 }
 
-/// Nome em português do tipo de captura (local — `CaptureKind` é do contrato).
-private func kindDisplayName(_ kind: CaptureKind) -> String {
-    switch kind {
-    case .reminder: return "Lembrete"
-    case .task: return "Tarefa"
-    case .event: return "Compromisso"
-    case .note: return "Nota"
-    case .idea: return "Ideia"
-    case .list: return "Lista"
-    case .meeting: return "Reunião"
+/// Resultado do teste apresentado como a nota que seria criada — KindIcon,
+/// título e data resolvida — em vez de JSON cru.
+@MainActor
+private struct ExtractionNotePreview: View {
+    let outcome: ExtractionTestOutcome
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.spacingS) {
+            HStack(alignment: .center, spacing: Theme.spacingM) {
+                KindIcon(kind: outcome.kind, size: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(outcome.title)
+                        .font(Theme.titleFont)
+                        .lineLimit(2)
+                    HStack(spacing: 4) {
+                        Image(systemName: "calendar.badge.clock")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        Text(outcome.whenText ?? "sem data — vira nota simples")
+                            .font(Theme.captionFont)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: Theme.spacingS)
+                Badge(kindDisplayName(outcome.kind),
+                      systemImage: outcome.kind.symbolName,
+                      color: Theme.accent(for: outcome.kind))
+            }
+
+            Divider()
+
+            HStack(spacing: Theme.spacingL) {
+                HStack(spacing: 4) {
+                    Image(systemName: "timer")
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text(String(format: "%.2f s", outcome.elapsed))
+                        .monospacedDigit()
+                }
+                Text(String(format: "Confiança %.0f%%", outcome.confidence * 100))
+                    .monospacedDigit()
+                if let phrase = outcome.phrase, !phrase.isEmpty {
+                    Text("entendeu “\(phrase)”")
+                        .italic()
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                Spacer(minLength: 0)
+            }
+            .font(Theme.captionFont)
+            .foregroundStyle(.secondary)
+        }
+        .padding(Theme.spacingM)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.radiusM, style: .continuous)
+                .fill(Surf.subtle)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.radiusM, style: .continuous)
+                .strokeBorder(Color.green.opacity(0.35), lineWidth: 1)
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Prévia da nota: \(kindDisplayName(outcome.kind)) \(outcome.title), \(outcome.whenText ?? "sem data")")
     }
 }
 
@@ -750,15 +1012,19 @@ private struct LLMModelCard: View {
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.secondary)
                 if info.recommended {
-                    Badge("Recomendado", systemImage: "star.fill", color: .accentColor, filled: true)
+                    Badge("Recomendado", systemImage: "star.fill", color: .accentColor)
                 }
                 Spacer(minLength: Theme.spacingS)
                 if isInstalled {
                     Badge("Instalado", systemImage: "checkmark.circle.fill", color: .green)
                 } else {
+                    // Fica visível mesmo com o modelo ativo: avisa que o id
+                    // configurado não existe no backend.
                     Badge("Não instalado", systemImage: "arrow.down.circle", color: .gray)
                 }
-                if isActive { Badge("Em uso", systemImage: "checkmark", color: .blue, filled: true) }
+                if isActive {
+                    Badge("Em uso", systemImage: "checkmark", color: .accentColor, filled: true)
+                }
             }
 
             Text(info.notes)
@@ -776,33 +1042,22 @@ private struct LLMModelCard: View {
                 Spacer(minLength: 0)
             }
 
-            HStack(spacing: Theme.spacingS) {
-                if isInstalled {
-                    if !isActive {
+            if !isInstalled || !isActive {
+                HStack(spacing: Theme.spacingS) {
+                    if isInstalled {
                         Button("Usar este", action: onUse)
                             .buttonStyle(.borderedProminent)
+                    } else {
+                        AsyncButton("Baixar via Ollama", systemImage: "arrow.down.circle", action: onPull)
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!canPull)
                     }
-                } else {
-                    AsyncButton("Baixar via Ollama", systemImage: "arrow.down.circle", action: onPull)
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!canPull)
+                    Spacer()
                 }
-                Spacer()
             }
         }
-        .padding(Theme.spacingM)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
-                .fill(info.recommended ? Color.accentColor.opacity(0.07) : Color(nsColor: .windowBackgroundColor))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
-                .strokeBorder(
-                    isActive ? Color.accentColor : (info.recommended ? Color.accentColor.opacity(0.45) : Color(nsColor: .separatorColor)),
-                    lineWidth: isActive ? 1.6 : 1
-                )
-        )
+        .animation(Theme.Motion.ok(Theme.Motion.standard), value: isActive)
+        .modelCardChrome(isActive: isActive, isRecommended: info.recommended)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Modelo \(info.displayName), \(isInstalled ? "instalado" : "não instalado")")
     }
@@ -814,6 +1069,26 @@ private struct CalendarOption: Identifiable, Hashable {
     let id: String
     let title: String
     let source: String
+}
+
+/// Ícone do provedor num quadradinho colorido — a mesma âncora visual do
+/// KindIcon, aplicada às integrações.
+private struct ProviderIconTile: View {
+    let systemImage: String
+    let color: Color
+    var size: CGFloat = 28
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .font(.system(size: size * 0.46, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(
+                RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
+                    .fill(color.gradient)
+            )
+            .accessibilityHidden(true)
+    }
 }
 
 @MainActor
@@ -843,10 +1118,10 @@ private struct IntegrationsSettingsTab: View {
     var body: some View {
         SettingsScroll {
             // Apple Calendar
-            SectionCard(ProviderID.appleCalendar.displayName,
-                        subtitle: "Compromissos com hora de início e fim vão para o app Calendário.",
-                        systemImage: "calendar") {
-                providerHeader(.appleCalendar)
+            SectionCard {
+                providerHeader(.appleCalendar,
+                               symbol: "calendar", tint: .red,
+                               subtitle: "Compromissos com hora de início e fim vão para o app Calendário.")
 
                 if state(.appleCalendar).isUsable {
                     Divider()
@@ -865,10 +1140,10 @@ private struct IntegrationsSettingsTab: View {
             }
 
             // Apple Reminders
-            SectionCard(ProviderID.appleReminders.displayName,
-                        subtitle: "Lembretes e tarefas sem duração vão para o app Lembretes.",
-                        systemImage: "checklist") {
-                providerHeader(.appleReminders)
+            SectionCard {
+                providerHeader(.appleReminders,
+                               symbol: "checklist", tint: .orange,
+                               subtitle: "Lembretes e tarefas sem duração vão para o app Lembretes.")
 
                 if state(.appleReminders).isUsable {
                     Divider()
@@ -887,10 +1162,11 @@ private struct IntegrationsSettingsTab: View {
             }
 
             // Google Calendar
-            SectionCard(ProviderID.googleCalendar.displayName,
-                        subtitle: "Login por OAuth com PKCE, direto na sua conta. Nenhum servidor intermediário.",
-                        systemImage: "globe") {
-                providerHeader(.googleCalendar, showConnect: !store.settings.googleClientID.isEmpty)
+            SectionCard {
+                providerHeader(.googleCalendar,
+                               symbol: "globe", tint: .blue,
+                               subtitle: "Login por OAuth com PKCE, direto na sua conta. Nenhum servidor intermediário.",
+                               showConnect: !store.settings.googleClientID.isEmpty)
 
                 Divider()
 
@@ -903,8 +1179,8 @@ private struct IntegrationsSettingsTab: View {
                         .accessibilityLabel("Client ID do Google")
                 }
 
-                DisclosureGroup("Como obter o Client ID") {
-                    VStack(alignment: .leading, spacing: 6) {
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: Theme.spacingS) {
                         howToStep(1, "Abra o Google Cloud Console e crie um projeto (ou escolha um existente).")
                         howToStep(2, "Em “APIs e serviços” → “Biblioteca”, procure por Google Calendar API e clique em Ativar.")
                         howToStep(3, "Em “APIs e serviços” → “Tela de permissão OAuth”, escolha Externo, preencha nome do app e e-mail de suporte.")
@@ -922,22 +1198,28 @@ private struct IntegrationsSettingsTab: View {
                         .padding(.top, 2)
                     }
                     .padding(.top, Theme.spacingS)
+                    .padding(.leading, 2)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                } label: {
+                    Label("Como obter o Client ID", systemImage: "questionmark.circle")
+                        .font(Theme.bodyFont)
                 }
-                .font(Theme.bodyFont)
 
                 if let googleError {
-                    Text(googleError)
+                    Label(googleError, systemImage: "exclamationmark.triangle.fill")
                         .font(Theme.captionFont)
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
+                        .standardTransition()
                 }
 
                 if state(.googleCalendar).isUsable {
                     Divider()
                     if let email = (sync.target(for: .googleCalendar) as? GoogleCalendarTarget)?.connectedEmail {
                         HStack(spacing: Theme.spacingS) {
-                            Image(systemName: "person.crop.circle.fill").foregroundStyle(.secondary)
+                            Image(systemName: "person.crop.circle.fill")
+                                .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
                             Text("Conectado como \(email)")
                                 .font(Theme.captionFont)
                                 .foregroundStyle(.secondary)
@@ -963,10 +1245,11 @@ private struct IntegrationsSettingsTab: View {
             }
 
             // Arquivo .ics
-            SectionCard(ProviderID.ics.displayName,
-                        subtitle: "Gera um arquivo .ics por nota — serve para qualquer calendário que aceite importação.",
-                        systemImage: "doc.badge.arrow.up") {
-                providerHeader(.ics, showConnect: false)
+            SectionCard {
+                providerHeader(.ics,
+                               symbol: "doc.badge.arrow.up", tint: .teal,
+                               subtitle: "Gera um arquivo .ics por nota — serve para qualquer calendário que aceite importação.",
+                               showConnect: false)
 
                 Divider()
 
@@ -979,10 +1262,11 @@ private struct IntegrationsSettingsTab: View {
             }
 
             // Webhook
-            SectionCard(ProviderID.webhook.displayName,
-                        subtitle: "Envia cada nota como JSON para o endereço abaixo (Zapier, n8n, seu próprio servidor).",
-                        systemImage: "bolt.horizontal") {
-                providerHeader(.webhook, showConnect: false)
+            SectionCard {
+                providerHeader(.webhook,
+                               symbol: "bolt.horizontal", tint: .purple,
+                               subtitle: "Envia cada nota como JSON para o endereço abaixo (Zapier, n8n, seu próprio servidor).",
+                               showConnect: false)
 
                 Divider()
 
@@ -1013,6 +1297,7 @@ private struct IntegrationsSettingsTab: View {
                     Label("Segredo guardado no Keychain.", systemImage: "lock.fill")
                         .font(Theme.captionFont)
                         .foregroundStyle(.green)
+                        .standardTransition()
                 }
 
                 Divider()
@@ -1026,6 +1311,8 @@ private struct IntegrationsSettingsTab: View {
                 }
             }
         }
+        .animation(Theme.Motion.ok(Theme.Motion.standard), value: sync.targetStates)
+        .animation(Theme.Motion.ok(Theme.Motion.standard), value: webhookSecretSaved)
         .task { @MainActor in
             await sync.refreshStates()
             loadAppleLists()
@@ -1038,8 +1325,10 @@ private struct IntegrationsSettingsTab: View {
         HStack(alignment: .top, spacing: Theme.spacingS) {
             Text("\(n)")
                 .font(Theme.captionFont.weight(.bold))
-                .frame(width: 18, height: 18)
-                .background(Circle().fill(Color.accentColor.opacity(0.18)))
+                .monospacedDigit()
+                .foregroundStyle(Color.accentColor)
+                .frame(minWidth: 18, minHeight: 18)
+                .background(Circle().fill(Color.accentColor.opacity(0.14)))
             Text(text)
                 .font(Theme.captionFont)
                 .foregroundStyle(.secondary)
@@ -1049,17 +1338,38 @@ private struct IntegrationsSettingsTab: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// Linha-cabeçalho de um provedor: quadradinho de ícone, nome + descrição,
+    /// Badge de estado e ações alinhadas à direita.
     @ViewBuilder
-    private func providerHeader(_ p: ProviderID, showConnect: Bool = true) -> some View {
-        HStack(spacing: Theme.spacingM) {
+    private func providerHeader(
+        _ p: ProviderID,
+        symbol: String,
+        tint: Color,
+        subtitle: String,
+        showConnect: Bool = true
+    ) -> some View {
+        HStack(alignment: .center, spacing: Theme.spacingM) {
+            ProviderIconTile(systemImage: symbol, color: tint)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: Theme.spacingS) {
+                    Text(p.displayName)
+                        .font(Theme.bodyFont.weight(.semibold))
+                    authBadge(for: state(p))
+                }
+                Text(subtitle)
+                    .font(Theme.captionFont)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: Theme.spacingS)
+
             Toggle("", isOn: enabledBinding(p))
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .accessibilityLabel("Ativar \(p.displayName)")
-
-            authBadge(for: state(p))
-
-            Spacer(minLength: Theme.spacingS)
+                .help("Ativar ou desativar \(p.displayName)")
 
             if showConnect {
                 if state(p).isUsable {
@@ -1149,6 +1459,59 @@ private struct IntegrationsSettingsTab: View {
 
 // MARK: - Aba 4 · Atalhos
 
+/// Prévia do atalho em teclas desenhadas: cada modificador vira uma tecla
+/// própria (⌥, ⇧…) e o nome da tecla fecha a sequência.
+@MainActor
+private struct KeycapPreview: View {
+    let keyCode: UInt32
+    let modifiers: UInt32
+    var size: CGFloat = 32
+
+    private static let modifierSymbols: Set<Character> = ["⌃", "⌥", "⇧", "⌘"]
+
+    /// Divide "⌥Space" em ["⌥", "Space"] preservando a ordem canônica.
+    private var parts: [String] {
+        let text = HotkeyManager.describe(keyCode: keyCode, modifiers: modifiers)
+        var result: [String] = []
+        var key = ""
+        for ch in text {
+            if key.isEmpty && Self.modifierSymbols.contains(ch) {
+                result.append(String(ch))
+            } else {
+                key.append(ch)
+            }
+        }
+        if !key.isEmpty { result.append(key) }
+        return result
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                keycap(part)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Atalho atual: \(HotkeyManager.describe(keyCode: keyCode, modifiers: modifiers))")
+    }
+
+    private func keycap(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: size * 0.42, weight: .semibold, design: .rounded))
+            .padding(.horizontal, text.count > 1 ? 10 : 0)
+            .frame(minWidth: size, minHeight: size)
+            .background(
+                RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+                    .fill(Surf.subtle)
+                    .shadow(color: Color.black.opacity(0.18), radius: 0.5, y: 1)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+                    .strokeBorder(Surf.stroke, lineWidth: 1)
+            )
+    }
+}
+
 @MainActor
 private struct ShortcutsSettingsTab: View {
     @EnvironmentObject private var env: AppEnvironment
@@ -1158,6 +1521,27 @@ private struct ShortcutsSettingsTab: View {
     var body: some View {
         SettingsScroll {
             SectionCard("Captura por voz", systemImage: "mic.circle") {
+                // A estrela da aba: o atalho atual desenhado como teclas.
+                HStack {
+                    Spacer(minLength: 0)
+                    VStack(spacing: 6) {
+                        KeycapPreview(
+                            keyCode: store.settings.hotkeyKeyCode,
+                            modifiers: store.settings.hotkeyModifiers,
+                            size: 36
+                        )
+                        Text(modeHint)
+                            .font(Theme.captionFont)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, Theme.spacingS)
+                .animation(Theme.Motion.ok(Theme.Motion.standard), value: store.settings.hotkeyKeyCode)
+                .animation(Theme.Motion.ok(Theme.Motion.standard), value: store.settings.hotkeyModifiers)
+
+                Divider()
+
                 SettingRow("Atalho global ativo", description: "Desligue para usar só o ícone da barra de menus.") {
                     Toggle("", isOn: $store.settings.hotkeyEnabled)
                         .labelsHidden()
@@ -1205,32 +1589,31 @@ private struct ShortcutsSettingsTab: View {
                 if store.settings.textCaptureEnabled {
                     Divider()
                     SettingRow("Atalho") {
-                        ShortcutRecorderField(
-                            keyCode: $store.settings.textCaptureKeyCode,
-                            modifiers: $store.settings.textCaptureModifiers,
-                            hotkeys: hotkeys,
-                            onChange: { env.installHotkeys() }
-                        )
-                    }
-                }
-            }
-
-            SectionCard("Permissão de Acessibilidade", systemImage: "hand.raised") {
-                HStack(alignment: .top, spacing: Theme.spacingM) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        authBadge(for: hotkeys.accessibilityGranted ? .authorized : .notDetermined)
-                        Text("Necessária para o modo “segurar modificador” e para copiar o texto selecionado de outros apps.")
-                            .font(Theme.captionFont)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if let err = hotkeys.lastError {
-                            Text(err)
-                                .font(Theme.captionFont)
-                                .foregroundStyle(.orange)
-                                .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: Theme.spacingM) {
+                            KeycapPreview(
+                                keyCode: store.settings.textCaptureKeyCode,
+                                modifiers: store.settings.textCaptureModifiers,
+                                size: 26
+                            )
+                            ShortcutRecorderField(
+                                keyCode: $store.settings.textCaptureKeyCode,
+                                modifiers: $store.settings.textCaptureModifiers,
+                                hotkeys: hotkeys,
+                                onChange: { env.installHotkeys() }
+                            )
                         }
                     }
-                    Spacer(minLength: Theme.spacingS)
+                    .standardTransition()
+                }
+            }
+            .animation(Theme.Motion.ok(Theme.Motion.standard), value: store.settings.textCaptureEnabled)
+
+            SectionCard("Permissão de Acessibilidade", systemImage: "hand.raised") {
+                StatusSummaryRow(
+                    state: hotkeys.accessibilityGranted ? .authorized : .notDetermined,
+                    summary: "Necessária para o modo “segurar modificador” e para copiar o texto selecionado de outros apps.",
+                    issue: hotkeys.lastError
+                ) {
                     if !hotkeys.accessibilityGranted {
                         Button("Conceder acesso…") { hotkeys.requestAccessibilityIfNeeded() }
                             .buttonStyle(.borderedProminent)
@@ -1277,9 +1660,64 @@ private struct ShortcutsSettingsTab: View {
         case .modifierHold: return "Segure apenas o modificador (ex.: ⌥ direito). Exige permissão de Acessibilidade."
         }
     }
+
+    /// Frase curta sob a prévia — muda com o modo escolhido.
+    private var modeHint: String {
+        switch store.settings.hotkeyMode {
+        case .pushToTalk: return "Segure para gravar, solte para transcrever"
+        case .toggle: return "Um toque começa, outro encerra"
+        case .modifierHold: return "Segure só o modificador para gravar"
+        }
+    }
 }
 
 // MARK: - Aba 5 · Notificações
+
+/// Chip de alarme padrão: seleção com accent suave e hover convidativo.
+@MainActor
+private struct AlarmChip: View {
+    let minutes: Int
+    let isOn: Bool
+    let action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(isOn ? Color.accentColor : Color.secondary)
+                    .imageScale(.small)
+                Text(minutesLabel(minutes))
+                    .font(Theme.captionFont)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Theme.spacingS)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
+                    .fill(isOn
+                          ? Color.accentColor.opacity(hovering ? 0.16 : 0.12)
+                          : (hovering ? Color.primary.opacity(0.05) : Surf.subtle))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
+                    .strokeBorder(isOn ? Color.accentColor.opacity(0.5) : Surf.stroke, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous))
+        }
+        .buttonStyle(PressableButtonStyle())
+        .onHover { inside in
+            withAnimation(Theme.Motion.ok(Theme.Motion.quick)) { hovering = inside }
+        }
+        .animation(Theme.Motion.ok(Theme.Motion.quick), value: isOn)
+        .accessibilityLabel(minutesLabel(minutes))
+        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
+    }
+}
 
 @MainActor
 private struct NotificationsSettingsTab: View {
@@ -1299,32 +1737,37 @@ private struct NotificationsSettingsTab: View {
             // Quando o macOS recusa notificações (build ad-hoc), o usuário
             // precisa saber por quê e o que fazer — senão parece bug do app.
             if notifications.systemDeliveryUnavailable {
-                SectionCard("Notificações do sistema indisponíveis", systemImage: "exclamationmark.triangle.fill") {
+                SectionCard("Notificações do sistema indisponíveis",
+                            systemImage: "exclamationmark.triangle.fill",
+                            accent: .orange) {
                     VStack(alignment: .leading, spacing: Theme.spacingS) {
                         Text(notifications.unavailableReason
                              ?? "O macOS não está entregando notificações para este app.")
                             .font(Theme.bodyFont)
+                            .fixedSize(horizontal: false, vertical: true)
+
                         Text("Seus lembretes continuam chegando de duas formas:")
                             .font(Theme.captionFont)
                             .foregroundStyle(.secondary)
-                        Label("Dentro do Super Notes, enquanto ele estiver aberto",
-                              systemImage: env.fallbackDelivery.isActive ? "checkmark.circle.fill" : "circle")
-                            .font(Theme.captionFont)
-                            .foregroundStyle(env.fallbackDelivery.isActive ? .green : .secondary)
-                        Label("Pelo Calendário ou Lembretes da Apple, mesmo com o app fechado",
-                              systemImage: env.sync.targetStates[.appleCalendar]?.isUsable == true
-                                  || env.sync.targetStates[.appleReminders]?.isUsable == true
-                                  ? "checkmark.circle.fill" : "circle")
-                            .font(Theme.captionFont)
-                            .foregroundStyle(env.sync.targetStates[.appleCalendar]?.isUsable == true
-                                             || env.sync.targetStates[.appleReminders]?.isUsable == true
-                                             ? .green : .secondary)
+
+                        deliveryChannelRow(
+                            "Dentro do Super Notes, enquanto ele estiver aberto",
+                            active: env.fallbackDelivery.isActive
+                        )
+                        deliveryChannelRow(
+                            "Pelo Calendário ou Lembretes da Apple, mesmo com o app fechado",
+                            active: env.sync.targetStates[.appleCalendar]?.isUsable == true
+                                || env.sync.targetStates[.appleReminders]?.isUsable == true
+                        )
+
                         Button("Conectar o Calendário") { env.selectedSettingsTab = .integrations }
                             .buttonStyle(.borderedProminent)
                             .padding(.top, 2)
+
                         Text("Para receber notificações do sistema, o app precisa ser assinado com um certificado Apple Developer.")
                             .font(Theme.captionFont)
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -1348,6 +1791,7 @@ private struct NotificationsSettingsTab: View {
                         .buttonStyle(.borderedProminent)
                     }
                 }
+                .animation(Theme.Motion.ok(Theme.Motion.standard), value: notifications.authState)
 
                 Divider()
 
@@ -1364,33 +1808,11 @@ private struct NotificationsSettingsTab: View {
                         systemImage: "alarm") {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: Theme.spacingS)], spacing: Theme.spacingS) {
                     ForEach(alarmPresets, id: \.self) { minutes in
-                        let isOn = store.settings.defaultAlarmsMinutesBefore.contains(minutes)
-                        Button {
-                            toggleAlarm(minutes)
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(isOn ? Color.accentColor : Color.secondary)
-                                Text(minutesLabel(minutes))
-                                    .font(Theme.captionFont)
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, Theme.spacingS)
-                            .padding(.vertical, 6)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(
-                                RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
-                                    .fill(isOn ? Color.accentColor.opacity(0.12) : Color(nsColor: .windowBackgroundColor))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
-                                    .strokeBorder(isOn ? Color.accentColor.opacity(0.5) : Color(nsColor: .separatorColor), lineWidth: 1)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(minutesLabel(minutes))
-                        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
+                        AlarmChip(
+                            minutes: minutes,
+                            isOn: store.settings.defaultAlarmsMinutesBefore.contains(minutes),
+                            action: { toggleAlarm(minutes) }
+                        )
                     }
                 }
 
@@ -1410,13 +1832,13 @@ private struct NotificationsSettingsTab: View {
                 SettingRow("Hora padrão do dia", description: "Quando você diz só o dia (“sexta”), o lembrete cai neste horário.") {
                     HStack(spacing: Theme.spacingXS) {
                         Picker("", selection: $store.settings.defaultTimeOfDayHour) {
-                            ForEach(hours, id: \.self) { Text(String(format: "%02d", $0)).tag($0) }
+                            ForEach(hours, id: \.self) { Text(String(format: "%02d", $0)).monospacedDigit().tag($0) }
                         }
                         .labelsHidden().frame(width: 66)
                         .accessibilityLabel("Hora padrão")
                         Text(":")
                         Picker("", selection: $store.settings.defaultTimeOfDayMinute) {
-                            ForEach([0, 15, 30, 45], id: \.self) { Text(String(format: "%02d", $0)).tag($0) }
+                            ForEach([0, 15, 30, 45], id: \.self) { Text(String(format: "%02d", $0)).monospacedDigit().tag($0) }
                         }
                         .labelsHidden().frame(width: 66)
                         .accessibilityLabel("Minuto padrão")
@@ -1439,21 +1861,23 @@ private struct NotificationsSettingsTab: View {
                             Text("das")
                                 .font(Theme.captionFont).foregroundStyle(.secondary)
                             Picker("", selection: $store.settings.quietHoursStartHour) {
-                                ForEach(hours, id: \.self) { Text(String(format: "%02dh", $0)).tag($0) }
+                                ForEach(hours, id: \.self) { Text(String(format: "%02dh", $0)).monospacedDigit().tag($0) }
                             }
                             .labelsHidden().frame(width: 76)
                             .accessibilityLabel("Início do período silencioso")
                             Text("às")
                                 .font(Theme.captionFont).foregroundStyle(.secondary)
                             Picker("", selection: $store.settings.quietHoursEndHour) {
-                                ForEach(hours, id: \.self) { Text(String(format: "%02dh", $0)).tag($0) }
+                                ForEach(hours, id: \.self) { Text(String(format: "%02dh", $0)).monospacedDigit().tag($0) }
                             }
                             .labelsHidden().frame(width: 76)
                             .accessibilityLabel("Fim do período silencioso")
                         }
                     }
+                    .standardTransition()
                 }
             }
+            .animation(Theme.Motion.ok(Theme.Motion.standard), value: store.settings.quietHoursEnabled)
 
             SectionCard("Resumo diário", systemImage: "sun.horizon") {
                 SettingRow("Enviar resumo", description: "Uma notificação com os compromissos e pendências do dia.") {
@@ -1468,13 +1892,13 @@ private struct NotificationsSettingsTab: View {
                     SettingRow("Horário") {
                         HStack(spacing: Theme.spacingXS) {
                             Picker("", selection: $store.settings.digestHour) {
-                                ForEach(hours, id: \.self) { Text(String(format: "%02d", $0)).tag($0) }
+                                ForEach(hours, id: \.self) { Text(String(format: "%02d", $0)).monospacedDigit().tag($0) }
                             }
                             .labelsHidden().frame(width: 66)
                             .accessibilityLabel("Hora do resumo")
                             Text(":")
                             Picker("", selection: $store.settings.digestMinute) {
-                                ForEach([0, 15, 30, 45], id: \.self) { Text(String(format: "%02d", $0)).tag($0) }
+                                ForEach([0, 15, 30, 45], id: \.self) { Text(String(format: "%02d", $0)).monospacedDigit().tag($0) }
                             }
                             .labelsHidden().frame(width: 66)
                             .accessibilityLabel("Minuto do resumo")
@@ -1490,17 +1914,29 @@ private struct NotificationsSettingsTab: View {
                         if digestPreview != nil {
                             Button("Ocultar") { digestPreview = nil }
                                 .buttonStyle(.link)
+                                .font(Theme.captionFont)
                         }
                         Spacer()
                     }
 
                     if let preview = digestPreview {
                         CopyableText(preview, accessibilityName: "resumo do dia")
+                            .standardTransition()
                     }
                 }
             }
+            .animation(Theme.Motion.ok(Theme.Motion.standard), value: store.settings.digestEnabled)
+            .animation(Theme.Motion.ok(Theme.Motion.standard), value: digestPreview)
         }
         .task { @MainActor in pending = await notifications.pendingCount() }
+    }
+
+    /// Linha de canal de entrega alternativo do banner: check verde quando ativo.
+    private func deliveryChannelRow(_ text: String, active: Bool) -> some View {
+        Label(text, systemImage: active ? "checkmark.circle.fill" : "circle")
+            .font(Theme.captionFont)
+            .foregroundStyle(active ? .green : .secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func toggleAlarm(_ minutes: Int) {
@@ -1512,6 +1948,89 @@ private struct NotificationsSettingsTab: View {
 
 // MARK: - Aba 6 · Privacidade
 
+/// Barra proporcional de uso de disco: um segmento colorido por categoria,
+/// com legenda alinhada (ícone em coluna fixa, valores em dígito tabular).
+private struct DiskUsageBar: View {
+    struct Segment: Identifiable, Equatable {
+        var id: String { label }
+        let label: String
+        let bytes: Int64
+        let color: Color
+        let symbol: String
+    }
+
+    let segments: [Segment]
+
+    private var total: Int64 { segments.reduce(0) { $0 + $1.bytes } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.spacingM) {
+            GeometryReader { geo in
+                HStack(spacing: total > 0 ? 2 : 0) {
+                    if total > 0 {
+                        ForEach(segments) { seg in
+                            if seg.bytes > 0 {
+                                Rectangle()
+                                    .fill(seg.color.gradient)
+                                    .frame(width: max(3, geo.size.width * CGFloat(seg.bytes) / CGFloat(total)))
+                            }
+                        }
+                    } else {
+                        Rectangle().fill(Color.primary.opacity(0.06))
+                    }
+                }
+            }
+            .frame(height: 8)
+            .clipShape(Capsule(style: .continuous))
+            .animation(Theme.Motion.ok(Theme.Motion.standard), value: segments)
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: Theme.spacingS) {
+                ForEach(segments) { seg in
+                    HStack(spacing: Theme.spacingS) {
+                        Circle()
+                            .fill(seg.color)
+                            .frame(width: 8, height: 8)
+                            .accessibilityHidden(true)
+                        Image(systemName: seg.symbol)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 16)
+                            .accessibilityHidden(true)
+                        Text(seg.label)
+                            .font(Theme.bodyFont)
+                        Spacer(minLength: Theme.spacingS)
+                        if total > 0 {
+                            Text("\(Int((Double(seg.bytes) / Double(total) * 100).rounded()))%")
+                                .font(Theme.captionFont)
+                                .monospacedDigit()
+                                .foregroundStyle(.tertiary)
+                        }
+                        Text(Fmt.bytes(seg.bytes))
+                            .font(Theme.bodyFont)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(seg.label): \(Fmt.bytes(seg.bytes))")
+                }
+            }
+
+            Divider()
+
+            HStack {
+                Text("Total")
+                    .font(Theme.bodyFont.weight(.semibold))
+                Spacer()
+                Text(Fmt.bytes(total))
+                    .font(Theme.bodyFont.weight(.semibold))
+                    .monospacedDigit()
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+}
+
 @MainActor
 private struct PrivacySettingsTab: View {
     @EnvironmentObject private var env: AppEnvironment
@@ -1519,10 +2038,8 @@ private struct PrivacySettingsTab: View {
 
     @State private var audioBytes: Int64 = 0
     @State private var modelBytes: Int64 = 0
+    @State private var notesBytes: Int64 = 0
     @State private var backups: [URL] = []
-    @State private var confirmingAudioWipe = false
-
-    private var totalBytes: Int64 { audioBytes + modelBytes }
 
     var body: some View {
         SettingsScroll {
@@ -1549,18 +2066,11 @@ private struct PrivacySettingsTab: View {
             }
 
             SectionCard("Uso de disco", systemImage: "internaldrive") {
-                diskRow("Áudios das capturas", bytes: audioBytes, symbol: "waveform")
-                Divider()
-                diskRow("Modelos Whisper", bytes: modelBytes, symbol: "cpu")
-                Divider()
-                HStack {
-                    Text("Total")
-                        .font(Theme.bodyFont.weight(.semibold))
-                    Spacer()
-                    Text(Fmt.bytes(totalBytes))
-                        .font(Theme.bodyFont.weight(.semibold))
-                        .monospacedDigit()
-                }
+                DiskUsageBar(segments: [
+                    .init(label: "Áudios das capturas", bytes: audioBytes, color: .teal, symbol: "waveform"),
+                    .init(label: "Modelos Whisper", bytes: modelBytes, color: .purple, symbol: "cpu"),
+                    .init(label: "Notas e backups", bytes: notesBytes, color: .green, symbol: "note.text")
+                ])
 
                 Divider()
 
@@ -1569,25 +2079,22 @@ private struct PrivacySettingsTab: View {
                         await env.audioArchive.pruneExpired()
                         refreshUsage()
                     }
-                    Button(confirmingAudioWipe ? "Confirmar: apagar todos os áudios" : "Apagar todos os áudios",
-                           role: .destructive) {
-                        if confirmingAudioWipe {
-                            wipeAllAudio()
-                            confirmingAudioWipe = false
-                        } else {
-                            confirmingAudioWipe = true
-                        }
-                    }
-                    if confirmingAudioWipe {
-                        Button("Cancelar") { confirmingAudioWipe = false }
-                            .buttonStyle(.link)
-                    }
-                    Button("Apagar modelos não usados", role: .destructive) { deleteUnusedModels() }
+                    ConfirmDestructiveButton(
+                        title: "Apagar todos os áudios",
+                        confirmTitle: "Confirmar: apagar todos",
+                        action: { wipeAllAudio() }
+                    )
+                    ConfirmDestructiveButton(
+                        title: "Apagar modelos não usados",
+                        confirmTitle: "Confirmar: apagar modelos",
+                        action: { deleteUnusedModels() }
+                    )
                     Spacer()
                 }
                 Text("As transcrições e as notas continuam intactas — só o arquivo de áudio é removido.")
                     .font(Theme.captionFont)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             SectionCard("Áudio", systemImage: "mic") {
@@ -1608,8 +2115,10 @@ private struct PrivacySettingsTab: View {
                         }
                         .accessibilityLabel("Dias de retenção do áudio")
                     }
+                    .standardTransition()
                 }
             }
+            .animation(Theme.Motion.ok(Theme.Motion.standard), value: store.settings.keepAudio)
 
             SectionCard("Backups", systemImage: "clock.arrow.2.circlepath") {
                 SettingRow("Backup automático", description: "Cópia rotativa das notas antes de cada gravação completa.") {
@@ -1634,7 +2143,7 @@ private struct PrivacySettingsTab: View {
 
                 HStack(spacing: Theme.spacingS) {
                     Button("Criar backup agora") { createBackup() }
-                    Button("Atualizar lista") { backups = env.exporter.availableBackups() }
+                    Button("Atualizar lista") { refreshBackups() }
                     Spacer()
                 }
 
@@ -1643,28 +2152,39 @@ private struct PrivacySettingsTab: View {
                         .font(Theme.captionFont)
                         .foregroundStyle(.secondary)
                 } else {
-                    ForEach(backups.prefix(10), id: \.self) { url in
-                        HStack(spacing: Theme.spacingS) {
-                            Image(systemName: "doc.zipper").foregroundStyle(.secondary)
-                            Text(url.lastPathComponent)
-                                .font(.system(size: 11, design: .monospaced))
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Spacer(minLength: Theme.spacingS)
-                            Button("Restaurar") { restore(url) }
-                                .buttonStyle(.link)
-                                .accessibilityLabel("Restaurar backup \(url.lastPathComponent)")
-                            Button {
-                                NSWorkspace.shared.activateFileViewerSelecting([url])
-                            } label: {
-                                Image(systemName: "folder")
+                    VStack(spacing: 2) {
+                        ForEach(backups.prefix(10), id: \.self) { url in
+                            HStack(spacing: Theme.spacingS) {
+                                Image(systemName: "doc.zipper")
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 16)
+                                    .accessibilityHidden(true)
+                                Text(url.lastPathComponent)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer(minLength: Theme.spacingS)
+                                Button("Restaurar") { restore(url) }
+                                    .buttonStyle(.link)
+                                    .font(Theme.captionFont)
+                                    .accessibilityLabel("Restaurar backup \(url.lastPathComponent)")
+                                Button {
+                                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                                } label: {
+                                    Image(systemName: "folder")
+                                }
+                                .buttonStyle(.borderless)
+                                .help("Mostrar no Finder")
+                                .accessibilityLabel("Mostrar no Finder")
                             }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("Mostrar no Finder")
+                            .padding(.vertical, 4)
+                            .padding(.horizontal, Theme.spacingS)
+                            .hoverHighlight(radius: Theme.radiusS)
                         }
                     }
                 }
             }
+            .animation(Theme.Motion.ok(Theme.Motion.standard), value: backups)
 
             SectionCard("Exportar e importar", systemImage: "square.and.arrow.up") {
                 HStack(spacing: Theme.spacingS) {
@@ -1680,30 +2200,41 @@ private struct PrivacySettingsTab: View {
                 Text("O Markdown sai em formato Obsidian: um arquivo por nota, com frontmatter YAML.")
                     .font(Theme.captionFont)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .task { @MainActor in
             refreshUsage()
-            backups = env.exporter.availableBackups()
+            refreshBackups()
         }
-    }
-
-    private func diskRow(_ label: String, bytes: Int64, symbol: String) -> some View {
-        HStack(spacing: Theme.spacingS) {
-            Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true)
-            Text(label).font(Theme.bodyFont)
-            Spacer()
-            Text(Fmt.bytes(bytes))
-                .font(Theme.bodyFont)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-        }
-        .accessibilityElement(children: .combine)
     }
 
     private func refreshUsage() {
         audioBytes = env.audioArchive.totalBytes()
         modelBytes = env.whisperModels.totalBytesOnDisk()
+        notesBytes = fileBytes(Paths.notesFile) + fileBytes(Paths.indexFile) + directoryBytes(Paths.backups)
+    }
+
+    private func refreshBackups() {
+        backups = env.exporter.availableBackups()
+    }
+
+    /// Tamanho de um arquivo isolado (0 se não existir).
+    private func fileBytes(_ url: URL) -> Int64 {
+        let values = try? url.resourceValues(forKeys: [.fileSizeKey])
+        return Int64(values?.fileSize ?? 0)
+    }
+
+    /// Soma rasa e barata dos arquivos de um diretório (backups são poucos).
+    private func directoryBytes(_ url: URL) -> Int64 {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles]) else {
+            return 0
+        }
+        return items.reduce(Int64(0)) { acc, item in
+            let values = try? item.resourceValues(forKeys: [.fileSizeKey])
+            return acc + Int64(values?.fileSize ?? 0)
+        }
     }
 
     /// Remove o arquivo de áudio e limpa a referência na nota — assim o
@@ -1737,7 +2268,8 @@ private struct PrivacySettingsTab: View {
     private func createBackup() {
         do {
             let url = try env.exporter.createBackup()
-            backups = env.exporter.availableBackups()
+            refreshBackups()
+            refreshUsage()
             env.show(Toast.success("Backup criado", url.lastPathComponent))
         } catch {
             Log.error(error, context: "criando backup", category: "settings")
@@ -1853,12 +2385,7 @@ private struct AboutSettingsTab: View {
         SettingsScroll {
             SectionCard {
                 HStack(spacing: Theme.spacingL) {
-                    Image(systemName: "waveform.circle.fill")
-                        .font(.system(size: 52))
-                        .foregroundStyle(
-                            LinearGradient(colors: [.accentColor, .purple], startPoint: .topLeading, endPoint: .bottomTrailing)
-                        )
-                        .accessibilityHidden(true)
+                    appIcon
                     VStack(alignment: .leading, spacing: 4) {
                         Text(L10n.t("app.name"))
                             .font(.system(size: 22, weight: .bold, design: .rounded))
@@ -1869,6 +2396,7 @@ private struct AboutSettingsTab: View {
                             .font(Theme.captionFont)
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
                     }
                     Spacer()
                 }
@@ -1887,13 +2415,10 @@ private struct AboutSettingsTab: View {
                 HStack(spacing: Theme.spacingS) {
                     AsyncButton("Verificar agora", systemImage: "arrow.clockwise") {
                         let hasUpdate = await updater.checkNow()
-                    UpdatePromptController.shared.presentResult(checker: updater)
+                        UpdatePromptController.shared.presentResult(checker: updater)
                         lastCheckMessage = hasUpdate
                             ? nil
                             : "Você já está na versão mais recente (\(AppInfo.version))."
-                    }
-                    if updater.isChecking {
-                        ProgressView().controlSize(.small).scaleEffect(0.7)
                     }
                     Spacer()
                 }
@@ -1915,16 +2440,25 @@ private struct AboutSettingsTab: View {
                                     .foregroundStyle(.secondary)
                                     .textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(Theme.spacingS)
                             }
                             .frame(maxHeight: 140)
+                            .background(
+                                RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
+                                    .fill(Surf.subtle)
+                            )
                         }
                     }
+                    .standardTransition()
                 } else if let lastCheckMessage {
                     Text(lastCheckMessage)
                         .font(Theme.captionFont)
                         .foregroundStyle(.secondary)
+                        .standardTransition()
                 }
             }
+            .animation(Theme.Motion.ok(Theme.Motion.standard), value: updater.availableVersion)
+            .animation(Theme.Motion.ok(Theme.Motion.standard), value: lastCheckMessage)
 
             SectionCard("Interface", systemImage: "macwindow") {
                 SettingRow("Idioma da interface") {
@@ -1985,16 +2519,10 @@ private struct AboutSettingsTab: View {
             }
 
             SectionCard("Links e licença", systemImage: "link") {
-                HStack(spacing: Theme.spacingS) {
-                    Button { openExternal(AppInfo.repoURL) } label: {
-                        Label("Código no GitHub", systemImage: "chevron.left.forwardslash.chevron.right")
-                    }
-                    Button { openExternal(AppInfo.siteURL) } label: {
-                        Label("Site do projeto", systemImage: "globe")
-                    }
-                    Button { openExternal(AppInfo.repoURL + "/issues") } label: {
-                        Label("Reportar um problema", systemImage: "ladybug")
-                    }
+                HStack(spacing: Theme.spacingL) {
+                    linkButton("Código no GitHub", systemImage: "chevron.left.forwardslash.chevron.right", url: AppInfo.repoURL)
+                    linkButton("Site do projeto", systemImage: "globe", url: AppInfo.siteURL)
+                    linkButton("Reportar um problema", systemImage: "ladybug", url: AppInfo.repoURL + "/issues")
                     Spacer()
                 }
 
@@ -2006,5 +2534,36 @@ private struct AboutSettingsTab: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    /// Ícone real do app quando disponível; símbolo com gradiente como reserva.
+    @ViewBuilder
+    private var appIcon: some View {
+        if let icon = NSApplication.shared.applicationIconImage {
+            Image(nsImage: icon)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 64, height: 64)
+                .accessibilityHidden(true)
+        } else {
+            Image(systemName: "waveform.circle.fill")
+                .font(.system(size: 52))
+                .foregroundStyle(
+                    LinearGradient(colors: [.accentColor, .purple], startPoint: .topLeading, endPoint: .bottomTrailing)
+                )
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// Botão-link discreto: texto accent sem moldura, com tooltip do destino.
+    private func linkButton(_ title: String, systemImage: String, url: String) -> some View {
+        Button {
+            openExternal(url)
+        } label: {
+            Label(title, systemImage: systemImage)
+                .font(Theme.bodyFont)
+        }
+        .buttonStyle(.link)
+        .help(url)
     }
 }

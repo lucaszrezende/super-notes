@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 
 // MARK: - Agenda (dia / semana / mês)
 
@@ -48,6 +49,32 @@ private struct PlacedItem: Identifiable {
 private let agendaHourHeight: CGFloat = 46
 private let agendaGutter: CGFloat = 54
 
+/// Cinza-azulado para eventos de calendários externos — presença discreta,
+/// nunca competindo com as cores dos tipos locais. Derivado das cores
+/// dinâmicas do sistema (cinza puxado ao azul) em vez de RGB fixo: acompanha
+/// aparência clara/escura e mantém a paleta num só lugar.
+private var externalTint: Color {
+    let base = NSColor.systemGray.blended(withFraction: 0.25, of: .systemBlue) ?? .systemGray
+    return Color(nsColor: base)
+}
+
+/// Accent do tipo com saturação reduzida (85%) — blocos grandes de cor pura
+/// cansam o olho; a versão levemente dessaturada mantém a identidade sem gritar.
+private func agendaTint(for kind: CaptureKind) -> Color {
+    let base = NSColor(Theme.accent(for: kind))
+    guard let srgb = base.usingColorSpace(.sRGB) else { return Theme.accent(for: kind) }
+    var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+    srgb.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+    return Color(hue: h, saturation: s * 0.85, brightness: b, opacity: a)
+}
+
+/// "MMMM yyyy" cacheado — DateFormatter é caro demais para criar em body.
+private let monthYearFmt: DateFormatter = {
+    let f = DateFormatter()
+    f.setLocalizedDateFormatFromTemplate("MMMM yyyy")
+    return f
+}()
+
 // MARK: - Conteúdo
 
 private struct AgendaContent: View {
@@ -79,7 +106,8 @@ private struct AgendaContent: View {
         }
     }
 
-    /// Chave estável do intervalo — dispara o recarregamento dos eventos externos.
+    /// Chave estável do intervalo — dispara o recarregamento dos eventos externos
+    /// e a transição de conteúdo ao navegar entre períodos.
     private var rangeKey: String {
         "\(mode.rawValue)|\(Int(range.start.timeIntervalSince1970))|\(Int(range.end.timeIntervalSince1970))"
     }
@@ -104,7 +132,7 @@ private struct AgendaContent: View {
                 externalURL: nil,
                 subtitle: note.location,
                 isExternal: false,
-                tint: Theme.accent(for: note.kind)
+                tint: agendaTint(for: note.kind)
             )
         }
 
@@ -125,7 +153,7 @@ private struct AgendaContent: View {
                 externalURL: event.url,
                 subtitle: event.location ?? event.calendarName,
                 isExternal: true,
-                tint: .blue
+                tint: externalTint
             ))
         }
 
@@ -177,8 +205,10 @@ private struct AgendaContent: View {
         isLoadingExternal = true
         let events = await env.sync.upcoming(from: r.start, to: r.end)
         guard !Task.isCancelled else { return }
-        external = events
-        isLoadingExternal = false
+        withAnimation(Theme.Motion.ok(Theme.Motion.standard)) {
+            external = events
+            isLoadingExternal = false
+        }
     }
 
     // MARK: Barra de navegação
@@ -186,24 +216,30 @@ private struct AgendaContent: View {
     private var toolbar: some View {
         HStack(spacing: Theme.spacingM) {
             Button { step(-1) } label: { Image(systemName: "chevron.left") }
+                .help("Período anterior")
                 .accessibilityLabel("Período anterior")
-            Button("Hoje") { anchor = Date() }
+            Button("Hoje") { goToToday() }
+                .help("Ir para hoje")
             Button { step(1) } label: { Image(systemName: "chevron.right") }
+                .help("Próximo período")
                 .accessibilityLabel("Próximo período")
 
             Text(rangeTitle)
                 .font(Theme.titleFont)
+                .monospacedDigit()
                 .padding(.leading, Theme.spacingS)
 
             if isLoadingExternal {
                 ProgressView()
                     .controlSize(.small)
+                    .help("Carregando calendários externos")
                     .accessibilityLabel("Carregando calendários")
+                    .standardTransition()
             }
 
             Spacer()
 
-            Picker("Visão", selection: $mode) {
+            Picker("Visão", selection: $mode.animation(Theme.Motion.ok(Theme.Motion.standard))) {
                 ForEach(AgendaMode.allCases) { m in Text(m.title).tag(m) }
             }
             .pickerStyle(.segmented)
@@ -212,6 +248,7 @@ private struct AgendaContent: View {
         }
         .padding(.horizontal, Theme.spacingM)
         .padding(.vertical, Theme.spacingS)
+        .animation(Theme.Motion.ok(Theme.Motion.quick), value: isLoadingExternal)
     }
 
     private var rangeTitle: String {
@@ -224,9 +261,7 @@ private struct AgendaContent: View {
             let last = cal.date(byAdding: .day, value: 6, to: r.start) ?? r.start
             return "\(Fmt.dayMonth.string(from: r.start)) – \(Fmt.dayMonth.string(from: last))"
         case .month:
-            let f = DateFormatter()
-            f.setLocalizedDateFormatFromTemplate("MMMM yyyy")
-            return f.string(from: r.start).capitalized
+            return monthYearFmt.string(from: r.start).capitalized
         }
     }
 
@@ -239,32 +274,43 @@ private struct AgendaContent: View {
         case .week: component = .day; amount = 7 * direction
         case .month: component = .month; amount = direction
         }
-        if let next = cal.date(byAdding: component, value: amount, to: anchor) { anchor = next }
+        if let next = cal.date(byAdding: component, value: amount, to: anchor) {
+            withAnimation(Theme.Motion.ok(Theme.Motion.standard)) { anchor = next }
+        }
+    }
+
+    private func goToToday() {
+        withAnimation(Theme.Motion.ok(Theme.Motion.standard)) { anchor = Date() }
     }
 
     // MARK: Conteúdo por modo
 
-    @ViewBuilder
     private var content: some View {
-        let all = items
-        switch mode {
-        case .day, .week:
-            if all.isEmpty && !isLoadingExternal {
-                EmptyStateView(
-                    symbol: "calendar",
-                    title: "Agenda livre",
-                    message: L10n.t("empty.agenda")
+        // ZStack + id(rangeKey): trocar de período remove a grade antiga e insere
+        // a nova com a transição padrão — a navegação "respira" em vez de piscar.
+        ZStack {
+            switch mode {
+            case .day, .week:
+                TimeGridView(
+                    days: days,
+                    items: items,
+                    showLoadingPlaceholder: isLoadingExternal && external.isEmpty,
+                    onSelect: select
                 )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                TimeGridView(days: days, items: all, onSelect: select)
-            }
-        case .month:
-            MonthGridView(days: days, monthStart: range.start, items: all) { day in
-                anchor = day
-                mode = .day
+                .id(rangeKey)
+                .standardTransition()
+            case .month:
+                MonthGridView(days: days, monthStart: range.start, items: items) { day in
+                    withAnimation(Theme.Motion.ok(Theme.Motion.standard)) {
+                        anchor = day
+                        mode = .day
+                    }
+                }
+                .id(rangeKey)
+                .standardTransition()
             }
         }
+        .animation(Theme.Motion.ok(Theme.Motion.standard), value: rangeKey)
     }
 
     private func select(_ item: AgendaItem) {
@@ -283,7 +329,15 @@ private struct AgendaContent: View {
 private struct TimeGridView: View {
     let days: [Date]
     let items: [AgendaItem]
+    let showLoadingPlaceholder: Bool
     let onSelect: (AgendaItem) -> Void
+
+    /// Relógio da linha "agora" — atualizado a cada minuto.
+    @State private var now = Date()
+    /// Bloco sob o cursor sobe acima dos vizinhos (zIndex) enquanto elevado.
+    @State private var hoveredID: String?
+
+    private let ticker = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
 
     private var calendar: Calendar { Calendar.current }
 
@@ -308,36 +362,86 @@ private struct TimeGridView: View {
                 Divider()
                 allDayRow(dayWidth: dayWidth)
                 Divider()
-                ScrollView(.vertical) {
-                    ZStack(alignment: .topLeading) {
-                        hourLines(width: geo.size.width)
-                        ForEach(Array(days.enumerated()), id: \.element) { index, day in
-                            ForEach(place(timed(for: day), day: day)) { placed in
-                                block(placed, day: day, dayIndex: index, dayWidth: dayWidth)
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical) {
+                        ZStack(alignment: .topLeading) {
+                            // Âncoras invisíveis por hora — permitem rolar até a
+                            // hora atual ao abrir, sem depender de offsets.
+                            VStack(spacing: 0) {
+                                ForEach(0..<24, id: \.self) { hour in
+                                    Color.clear
+                                        .frame(height: agendaHourHeight)
+                                        .id("agenda-hour-\(hour)")
+                                }
                             }
+                            hourLines(width: geo.size.width)
+                            loadingPlaceholders(dayWidth: dayWidth)
+                            ForEach(Array(days.enumerated()), id: \.element) { index, day in
+                                ForEach(place(timed(for: day), day: day)) { placed in
+                                    block(placed, day: day, dayIndex: index, dayWidth: dayWidth)
+                                        .zIndex(hoveredID == placed.id ? 2 : 1)
+                                }
+                            }
+                            nowIndicator(width: geo.size.width, dayWidth: dayWidth)
+                                .zIndex(3)
                         }
-                        nowIndicator(width: geo.size.width, dayWidth: dayWidth)
+                        .frame(height: agendaHourHeight * 24)
+                        .padding(.bottom, Theme.spacingL)
                     }
-                    .frame(height: agendaHourHeight * 24)
-                    .padding(.bottom, Theme.spacingL)
+                    .onAppear {
+                        // Abre já mostrando o contexto da hora atual, não 00:00.
+                        let target = max(0, calendar.component(.hour, from: now) - 2)
+                        proxy.scrollTo("agenda-hour-\(target)", anchor: .top)
+                    }
+                }
+            }
+            .overlay {
+                // Estado vazio do período: mensagem pequena e central em cima da
+                // grade — a grade continua visível, nunca um buraco seco.
+                if items.isEmpty && !showLoadingPlaceholder {
+                    HStack(spacing: Theme.spacingXS) {
+                        Image(systemName: "calendar")
+                            .font(Theme.captionFont)
+                        Text("Nada na agenda")
+                            .font(Theme.captionFont)
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, Theme.spacingM)
+                    .padding(.vertical, Theme.spacingS)
+                    .background(Capsule(style: .continuous).fill(.thinMaterial))
+                    .allowsHitTesting(false)
+                    .standardTransition()
                 }
             }
         }
+        .onReceive(ticker) { now = $0 }
     }
 
     // MARK: Cabeçalhos
 
     private func headerRow(dayWidth: CGFloat) -> some View {
         HStack(spacing: 0) {
-            Color.clear.frame(width: agendaGutter)
+            // height: 1 — Color só com largura fixada é GULOSO em altura e
+            // disputava o espaço vertical com a grade: o cabeçalho inteiro
+            // inchava e os dias flutuavam centralizados num vão gigante.
+            Color.clear.frame(width: agendaGutter, height: 1)
             ForEach(days, id: \.self) { day in
-                VStack(spacing: 1) {
+                let isToday = calendar.isDateInToday(day)
+                VStack(spacing: 2) {
                     Text(shortWeekday(day))
                         .font(Theme.captionFont)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(isToday ? Color.accentColor : Color.secondary)
+                    // Hoje ganha pílula accent no número — âncora visual imediata.
                     Text("\(calendar.component(.day, from: day))")
-                        .font(.system(size: 15, weight: calendar.isDateInToday(day) ? .bold : .regular, design: .rounded))
-                        .foregroundStyle(calendar.isDateInToday(day) ? Color.accentColor : Color.primary)
+                        .font(.system(size: 15, weight: isToday ? .bold : .regular, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(isToday ? Color.white : Color.primary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(isToday ? Color.accentColor : Color.clear)
+                        )
                 }
                 .frame(width: dayWidth)
                 .padding(.vertical, Theme.spacingXS)
@@ -359,6 +463,10 @@ private struct TimeGridView: View {
                 Text("dia inteiro")
                     .font(Theme.captionFont)
                     .foregroundStyle(.secondary)
+                    // A calha tem largura fixa por projeto (alinha com as
+                    // horas); o texto encolhe o necessário em vez de truncar.
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .frame(width: agendaGutter, alignment: .trailing)
                     .padding(.trailing, Theme.spacingXS)
                 ForEach(days, id: \.self) { day in
@@ -376,7 +484,9 @@ private struct TimeGridView: View {
                                             .fill(item.tint.opacity(item.isExternal ? 0.22 : 0.32))
                                     )
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressableButtonStyle())
+                            .hoverHighlight(radius: 4)
+                            .help(tooltip(for: item))
                         }
                     }
                     .frame(width: dayWidth)
@@ -391,15 +501,18 @@ private struct TimeGridView: View {
     private func hourLines(width: CGFloat) -> some View {
         ForEach(0..<25, id: \.self) { hour in
             ZStack(alignment: .topLeading) {
+                // Linhas hairline; a cada 6 h um traço levemente mais presente
+                // para o olho se ancorar sem precisar ler os rótulos.
                 Path { path in
                     path.move(to: CGPoint(x: agendaGutter, y: 0))
                     path.addLine(to: CGPoint(x: max(width, agendaGutter), y: 0))
                 }
-                .stroke(Color.secondary.opacity(hour % 6 == 0 ? 0.28 : 0.14), lineWidth: 1)
+                .stroke(Color.secondary.opacity(hour % 6 == 0 ? 0.26 : 0.12), lineWidth: 1)
 
                 if hour < 24 {
                     Text(String(format: "%02d:00", hour))
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(Theme.captionFont)
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
                         .frame(width: agendaGutter - 6, alignment: .trailing)
                         .offset(y: -6)
@@ -410,21 +523,62 @@ private struct TimeGridView: View {
         }
     }
 
+    /// Blocos-fantasma esmaecidos enquanto os calendários externos carregam —
+    /// a grade nunca aparece "seca" para logo depois pipocar conteúdo.
+    @ViewBuilder
+    private func loadingPlaceholders(dayWidth: CGFloat) -> some View {
+        if showLoadingPlaceholder {
+            let columnIndex = days.firstIndex(where: { calendar.isDateInToday($0) }) ?? 0
+            let x = agendaGutter + CGFloat(columnIndex) * dayWidth + 3
+            let slots: [(hour: CGFloat, duration: CGFloat)] = [(9, 1), (11.5, 0.75), (14, 1.5)]
+            ForEach(0..<slots.count, id: \.self) { index in
+                RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
+                    .fill(Color.secondary.opacity(0.08))
+                    .frame(width: max(24, dayWidth - 8), height: slots[index].duration * agendaHourHeight - 2)
+                    .offset(x: x, y: slots[index].hour * agendaHourHeight)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    /// Linha "agora": atravessa a grade inteira esmaecida, ganha corpo na coluna
+    /// de hoje e uma bolinha na borda do gutter — igual aos bons calendários.
     @ViewBuilder
     private func nowIndicator(width: CGFloat, dayWidth: CGFloat) -> some View {
         if let index = days.firstIndex(where: { calendar.isDateInToday($0) }) {
-            let now = Date()
             let minutes = CGFloat(calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now))
-            let x = agendaGutter + CGFloat(index) * dayWidth
-            Rectangle()
-                .fill(Color.red.opacity(0.85))
-                .frame(width: dayWidth, height: 1.5)
-                .offset(x: x, y: minutes / 60 * agendaHourHeight)
-                .accessibilityHidden(true)
+            let y = minutes / 60 * agendaHourHeight
+            Group {
+                Rectangle()
+                    .fill(Color.red.opacity(0.30))
+                    .frame(width: max(width - agendaGutter, 0), height: 1)
+                    .offset(x: agendaGutter, y: y)
+                Rectangle()
+                    .fill(Color.red)
+                    .frame(width: dayWidth, height: 2)
+                    .offset(x: agendaGutter + CGFloat(index) * dayWidth, y: y - 0.5)
+                Circle()
+                    .fill(Color.red)
+                    .frame(width: 7, height: 7)
+                    .offset(x: agendaGutter - 3.5, y: y - 3)
+            }
+            .accessibilityHidden(true)
         }
     }
 
     // MARK: Blocos
+
+    private func tooltip(for item: AgendaItem) -> String {
+        var lines = [item.title]
+        if item.isAllDay {
+            lines.append("Dia inteiro")
+        } else {
+            lines.append("\(Fmt.time.string(from: item.start)) – \(Fmt.time.string(from: item.end))")
+        }
+        if let subtitle = item.subtitle, !subtitle.isEmpty { lines.append(subtitle) }
+        if item.isExternal { lines.append("Evento de calendário externo") }
+        return lines.joined(separator: "\n")
+    }
 
     private func block(_ placed: PlacedItem, day: Date, dayIndex: Int, dayWidth: CGFloat) -> some View {
         let dayStart = calendar.startOfDay(for: day)
@@ -440,41 +594,14 @@ private struct TimeGridView: View {
         let y = CGFloat(offsetMinutes) / 60 * agendaHourHeight
         let height = max(20, CGFloat(durationMinutes) / 60 * agendaHourHeight - 2)
 
-        return Button { onSelect(placed.item) } label: {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(placed.item.title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .lineLimit(height > 34 ? 2 : 1)
-                if height > 44 {
-                    Text(Fmt.time.string(from: placed.item.start))
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                    if let subtitle = placed.item.subtitle, !subtitle.isEmpty, height > 60 {
-                        Text(subtitle).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-            }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2)
-            .frame(width: max(24, laneWidth - 2), height: height, alignment: .topLeading)
-            .background(
-                RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
-                    .fill(placed.item.tint.opacity(placed.item.isExternal ? 0.16 : 0.28))
-            )
-            .overlay(alignment: .leading) {
-                // Barra lateral distingue nota local (sólida) de evento externo (tracejada).
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(placed.item.tint.opacity(placed.item.isExternal ? 0.5 : 1.0))
-                    .frame(width: 3)
-            }
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
-                    .strokeBorder(placed.item.tint.opacity(0.45),
-                                  style: StrokeStyle(lineWidth: 1, dash: placed.item.isExternal ? [3, 2] : []))
-            )
-        }
-        .buttonStyle(.plain)
-        .help("\(placed.item.title) · \(Fmt.full.string(from: placed.item.start))")
+        return TimedBlockView(
+            placed: placed,
+            width: max(24, laneWidth - 2),
+            height: height,
+            tooltip: tooltip(for: placed.item),
+            onSelect: onSelect,
+            onHover: { inside in hoveredID = inside ? placed.id : nil }
+        )
         .offset(x: x, y: y)
     }
 
@@ -517,6 +644,77 @@ private struct TimeGridView: View {
     }
 }
 
+/// Bloco de compromisso na grade. View própria para o hover ter estado local:
+/// elevação com sombra de cartão + leve crescimento, tudo no ritmo do Theme.
+private struct TimedBlockView: View {
+    let placed: PlacedItem
+    let width: CGFloat
+    let height: CGFloat
+    let tooltip: String
+    let onSelect: (AgendaItem) -> Void
+    let onHover: (Bool) -> Void
+
+    @State private var hovering = false
+
+    private var item: AgendaItem { placed.item }
+
+    var body: some View {
+        Button { onSelect(item) } label: {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.title)
+                    .font(Theme.captionFont.weight(.semibold))
+                    .lineLimit(height > 34 ? 2 : 1)
+                if height > 44 {
+                    Text(Fmt.time.string(from: item.start))
+                        .font(Theme.captionFont)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    if let subtitle = item.subtitle, !subtitle.isEmpty, height > 60 {
+                        Text(subtitle)
+                            .font(Theme.captionFont)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+            .frame(width: width, height: height, alignment: .topLeading)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
+                    .fill(item.tint.opacity(fillOpacity))
+            )
+            .overlay(alignment: .leading) {
+                // Barra lateral distingue nota local (sólida) de evento externo.
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(item.tint.opacity(item.isExternal ? 0.55 : 1.0))
+                    .frame(width: 3)
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
+                    .strokeBorder(item.tint.opacity(0.45),
+                                  style: StrokeStyle(lineWidth: 1, dash: item.isExternal ? [3, 2] : []))
+            )
+            .shadow(color: hovering ? Theme.Elevation.card.color : .clear,
+                    radius: Theme.Elevation.card.radius,
+                    y: Theme.Elevation.card.y)
+            .scaleEffect(hovering ? 1.02 : 1.0)
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            withAnimation(Theme.Motion.ok(Theme.Motion.quick)) { hovering = inside }
+            onHover(inside)
+        }
+        .help(tooltip)
+        .accessibilityLabel("\(item.title), \(Fmt.full.string(from: item.start))")
+    }
+
+    private var fillOpacity: Double {
+        if item.isExternal { return hovering ? 0.24 : 0.16 }
+        return hovering ? 0.36 : 0.28
+    }
+}
+
 // MARK: - Grade do mês
 
 private struct MonthGridView: View {
@@ -551,7 +749,14 @@ private struct MonthGridView: View {
                 ScrollView(.vertical) {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: 7), spacing: 1) {
                         ForEach(days, id: \.self) { day in
-                            cell(day: day, dayItems: buckets[calendar.startOfDay(for: day)] ?? [], height: cellHeight)
+                            MonthCellView(
+                                day: day,
+                                dayItems: buckets[calendar.startOfDay(for: day)] ?? [],
+                                inMonth: calendar.isDate(day, equalTo: monthStart, toGranularity: .month),
+                                isToday: calendar.isDateInToday(day),
+                                height: cellHeight,
+                                onSelect: onSelectDay
+                            )
                         }
                     }
                     .padding(1)
@@ -566,41 +771,56 @@ private struct MonthGridView: View {
         let first = calendar.firstWeekday - 1
         return (0..<7).map { symbols[($0 + first) % 7].capitalized }
     }
+}
 
-    private func cell(day: Date, dayItems: [AgendaItem], height: CGFloat) -> some View {
-        let inMonth = calendar.isDate(day, equalTo: monthStart, toGranularity: .month)
-        let isToday = calendar.isDateInToday(day)
+/// Célula do mês: número no canto, até 3 pontinhos coloridos por tipo + "+N",
+/// pílula accent no hoje, hover que convida ao clique (que desce para o Dia).
+private struct MonthCellView: View {
+    let day: Date
+    let dayItems: [AgendaItem]
+    let inMonth: Bool
+    let isToday: Bool
+    let height: CGFloat
+    let onSelect: (Date) -> Void
 
-        return Button { onSelectDay(day) } label: {
+    @State private var hovering = false
+
+    private var calendar: Calendar { Calendar.current }
+
+    var body: some View {
+        Button { onSelect(day) } label: {
             VStack(alignment: .leading, spacing: Theme.spacingXS) {
-                HStack {
-                    Text("\(calendar.component(.day, from: day))")
-                        .font(.system(size: 12, weight: isToday ? .bold : .regular, design: .rounded))
-                        .foregroundStyle(isToday ? Color.white : (inMonth ? Color.primary : Color.secondary))
-                        .padding(4)
-                        .background(
-                            Circle().fill(isToday ? Color.accentColor : Color.clear)
-                        )
-                    Spacer()
-                    if dayItems.count > 4 {
-                        Text("+\(dayItems.count - 4)")
-                            .font(.system(size: 9))
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                // Número no canto superior esquerdo; hoje com pílula accent.
+                Text("\(calendar.component(.day, from: day))")
+                    .font(.system(size: 12, weight: isToday ? .bold : .regular, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(isToday ? Color.white : (inMonth ? Color.primary : Color.secondary))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule(style: .continuous).fill(isToday ? Color.accentColor : Color.clear)
+                    )
 
-                // Pontinhos: um por item, até 4, para dar a densidade do dia.
-                HStack(spacing: 3) {
-                    ForEach(dayItems.prefix(4)) { item in
-                        Circle()
-                            .fill(item.tint.opacity(item.isExternal ? 0.55 : 1.0))
-                            .frame(width: 6, height: 6)
+                // Pontinhos: até 3, na cor do tipo; o excedente vira "+N".
+                if !dayItems.isEmpty {
+                    HStack(spacing: 3) {
+                        ForEach(dayItems.prefix(3)) { item in
+                            Circle()
+                                .fill(item.tint.opacity(item.isExternal ? 0.6 : 1.0))
+                                .frame(width: 6, height: 6)
+                        }
+                        if dayItems.count > 3 {
+                            Text("+\(dayItems.count - 3)")
+                                .font(Theme.captionFont)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
 
                 if let first = dayItems.first {
                     Text(first.title)
-                        .font(.system(size: 10))
+                        .font(Theme.captionFont)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -610,10 +830,19 @@ private struct MonthGridView: View {
             .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
             .background(
                 RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
-                    .fill(inMonth ? Color.secondary.opacity(0.07) : Color.secondary.opacity(0.03))
+                    .fill(backgroundFill)
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
+        .onHover { inside in
+            withAnimation(Theme.Motion.ok(Theme.Motion.quick)) { hovering = inside }
+        }
+        .help("\(Fmt.weekdayLong.string(from: day).capitalized) — abrir o dia")
         .accessibilityLabel("\(Fmt.weekdayLong.string(from: day)) — \(dayItems.count) item(ns)")
+    }
+
+    private var backgroundFill: Color {
+        if hovering { return Color.secondary.opacity(inMonth ? 0.14 : 0.09) }
+        return Color.secondary.opacity(inMonth ? 0.07 : 0.03)
     }
 }

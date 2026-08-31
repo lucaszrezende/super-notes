@@ -28,16 +28,18 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
             return
         }
 
+        // Tamanhos acompanham o layout novo da OnboardingView (hero centrado
+        // + passo final de resumo pedem um pouco mais de altura).
         let root = OnboardingView()
             .environmentObject(env)
-            .frame(minWidth: 620, minHeight: 540)
+            .frame(minWidth: 620, minHeight: 560)
 
         let hosting = NSHostingController(rootView: root)
         let win = NSWindow(contentViewController: hosting)
         win.title = "Bem-vindo ao Super Notes"
         win.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-        win.setContentSize(NSSize(width: 680, height: 620))
-        win.minSize = NSSize(width: 620, height: 540)
+        win.setContentSize(NSSize(width: 680, height: 640))
+        win.minSize = NSSize(width: 620, height: 560)
         win.isReleasedWhenClosed = false
         win.center()
         win.delegate = self

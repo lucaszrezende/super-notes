@@ -3,6 +3,20 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [1.0.3] — 2026-08-31
+
+### Adicionado
+- **Aviso de nova versão.** Quando sai uma atualização, o app mostra um alerta com o
+  número da versão e as novidades, e oferece três saídas: baixar agora, lembrar amanhã ou
+  pular esta versão. "Baixar agora" traz o `.dmg` com barra de progresso, revela no Finder
+  e monta o volume — só falta arrastar para Aplicativos. Nada é instalado sem o usuário
+  ver. A verificação roda no início e a cada 6 horas enquanto o app fica aberto, respeita
+  o interruptor em Ajustes → Sobre, e nunca interrompe quem ainda está na introdução.
+
+### Alterado
+- A verificação de atualização passou de 24 h para 6 h, então uma versão publicada de
+  manhã chega ao usuário no mesmo dia.
+
 ## [1.0.2] — 2026-08-31
 
 ### Corrigido

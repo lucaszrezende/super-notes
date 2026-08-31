@@ -1,9 +1,17 @@
 # Prompt para o Lovable — página `/supernotes` em whisperpro.com.br
 
-> **Pronto para colar.** Nenhum placeholder — o repositório `lucaszrezende/super-notes` já está preenchido.
-> Faça upload do arquivo `site/icon.png` (ícone do app) nos assets do projeto Lovable.
-
----
+> **Pronto para colar.** Nenhum placeholder — `lucaszrezende/super-notes` já preenchido.
+>
+> **Antes de colar, confira dois pontos do seu site:**
+>
+> 1. **O mapa do endpoint de download.** Seu site serve os `.dmg` por um endpoint com um
+>    mapa de apps (foi o que quebrou no Quick Cutter: sem registrar a chave, o botão
+>    entrega o WhisperPRO.dmg silenciosamente). O prompt abaixo manda registrar
+>    `supernotes`. Confira que a chave entrou de verdade e que o arquivo servido é o
+>    `SuperNotes-<versão>.dmg`.
+> 2. **As três rotas.** Seu site usa `/x`, `/en/x` e `/es/x`. O prompt pede as três.
+>
+> Suba o `site/icon.png` nos assets do projeto antes de colar.
 
 ## PROMPT (copie daqui para baixo)
 
@@ -21,18 +29,26 @@ O diferencial que deve ficar claro na página: **é 100% local, sem nuvem, sem c
 mensalidade** — e a IA nunca calcula as datas (quem faz isso é um parser determinístico,
 o que torna o resultado confiável).
 
-### 2. Identidade visual
+### 2. Identidade visual e rotas
 
-Herde o design system que já existe no site (mesma fonte, mesmos espaçamentos, mesmo
-header e footer do restante do whisperpro.com.br). A página tem que parecer parte do site,
-não uma landing solta.
+**Reaproveite o que já existe no site.** Esta página é irmã das páginas do Whisper PRO e
+do Quick Cutter: mesmo header, mesmo footer, mesmo seletor de idioma, mesmos componentes
+de hero, de tabela e de FAQ, mesmo tratamento do botão de download. Se existir um
+componente de página de produto, use ele em vez de criar outro. A página tem que parecer
+irmã das outras, não uma landing avulsa.
 
-Se precisar de cores próprias para esta página, use um gradiente de índigo para violeta
-(`#5C4FEF` → `#9E45EB`) como acento — é a cor do ícone do app. Suporte a tema claro e
-escuro. Nada de sombras pesadas nem animações chamativas: o tom é sóbrio, técnico e
-confiável, estilo página de produto da Linear ou da Raycast.
+Crie as **três rotas**, seguindo o padrão do site:
 
-Adicione um link para `/supernotes` na navegação principal do site.
+- `/supernotes` — português (idioma base)
+- `/en/supernotes` — inglês
+- `/es/supernotes` — espanhol
+
+Traduza todo o texto desta página para inglês e espanhol, mantendo o mesmo tom.
+Adicione o Super Notes onde os outros apps já aparecem: navegação, footer e qualquer
+página de listagem de produtos.
+
+Se precisar de uma cor de acento própria, use o gradiente índigo → violeta
+(`#5C4FEF` → `#9E45EB`), que é a cor do ícone do app. Claro e escuro seguindo o site.
 
 ### 3. Estrutura da página, seção por seção
 
@@ -177,8 +193,8 @@ que o app faz são: baixar os modelos que você pediu, checar se há atualizaç�
 
 **REQUISITOS** — lista curta com ícones de check
 
-- macOS 14 Sonoma ou superior
-- Apple Silicon (M1 ou mais novo) ou Intel — o download é universal
+- macOS 14 Sonoma ou superior (atenção: é mais permissivo que os outros apps do site)
+- Apple Silicon ou Intel — o download é universal, roda nos dois
 - 2 GB livres no mínimo; 6 GB para a configuração de máxima qualidade
 - Opcional: [Ollama](https://ollama.com) para a interpretação com IA
 
@@ -212,45 +228,43 @@ Repita o botão de download (mesmo comportamento do hero).
 
 ---
 
-### 4. Lógica do botão de download — implemente exatamente assim
+### 4. Lógica do botão de download — leia inteiro, é onde dá errado
 
-Os arquivos **não ficam hospedados no site**. Eles vivem no GitHub Releases, e a página
-descobre a versão mais recente em tempo de execução. Assim a página nunca fica
-desatualizada quando eu publicar uma versão nova.
+O arquivo **não fica hospedado no site**. Ele vive no GitHub Releases do projeto.
 
-Ao carregar a página, faça um `fetch` para:
+**Passo obrigatório e fácil de esquecer:** registre a chave `supernotes` no mapa de apps
+do endpoint de download que o site já usa para o Whisper PRO e o Quick Cutter. Se a chave
+não existir, o endpoint cai no app padrão e o botão entrega o `.dmg` errado **sem dar
+nenhum erro** — o visitante baixa outro produto e ninguém percebe. Depois de registrar,
+confirme que `supernotes` resolve para um arquivo cujo nome começa com `SuperNotes-`.
 
-```
-https://api.github.com/repos/lucaszrezende/super-notes/releases/latest
-```
+Repositório: `lucaszrezende/super-notes`
+Release mais recente: `https://api.github.com/repos/lucaszrezende/super-notes/releases/latest`
 
-Da resposta:
-- Encontre em `assets` o item cujo `name` termina em `.dmg`. Use o `browser_download_url`
-  dele como destino dos botões de download, e o `size` (em bytes) formatado em MB para
-  exibir.
-- Use `tag_name` como número da versão e `published_at` como data (formatada em
-  português, ex.: "10 de setembro de 2026").
-- Preencha a linha de metadados abaixo do botão com algo como:
-  `12,4 MB · versão v1.0.0 · publicado em 10 de setembro de 2026 · outras versões`
-  onde "outras versões" é um link para `https://github.com/lucaszrezende/super-notes/releases`.
+Ao carregar a página, faça um `fetch` nesse endpoint da API e use a resposta para:
+
+- achar em `assets` o item cujo `name` termina em `.dmg` — o `browser_download_url` dele é
+  o destino final, e o `size` (bytes) vira o tamanho em MB exibido;
+- usar `tag_name` como versão e `published_at` como data, formatada no idioma da página;
+- preencher a linha de metadados abaixo do botão, no formato:
+  `7,2 MB · versão v1.0.2 · publicado em 31 de agosto de 2026 · outras versões`
+  com "outras versões" linkando `https://github.com/lucaszrezende/super-notes/releases`.
+
+A API é pública e não usa chave. Mantenha o rastreamento de download que as outras
+páginas já fazem, com o mesmo nome de evento e o identificador do app.
 
 Comportamento de erro, que precisa estar implementado:
-- Enquanto o fetch não voltar, o botão já deve funcionar apontando para
-  `https://github.com/lucaszrezende/super-notes/releases/latest` e mostrar apenas
+
+- Enquanto o fetch não voltar, o botão já funciona apontando para
+  `https://github.com/lucaszrezende/super-notes/releases/latest`, mostrando só
   "Baixar para macOS", sem metadados. Nunca deixe o botão desabilitado ou sem destino.
-- Se o fetch falhar ou não houver nenhuma release publicada, mantenha esse mesmo destino
-  e troque a linha de metadados por: "Ainda não há versão publicada — acompanhe no GitHub".
-- Não use nenhuma chave de API. O endpoint é público e tem limite generoso por IP.
+- Se o fetch falhar, mantenha esse destino e troque a linha de metadados por
+  "Baixar a versão mais recente no GitHub".
 
-Ofereça também, num link discreto de texto abaixo do botão secundário, a alternativa
-**Baixar o .zip** (o asset cujo `name` termina em `.zip`), para quem prefere.
-
-Se a release tiver um asset terminando em `.sha256`, mostre num detalhe expansível
-("Verificar integridade do download") o comando:
-```
-shasum -a 256 ~/Downloads/SuperNotes-VERSAO.dmg
-```
-com o valor esperado do checksum ao lado, buscado do conteúdo desse asset.
+Ofereça também, num link de texto discreto, a alternativa **Baixar o .zip** (asset
+terminado em `.zip`). E, num detalhe expansível "Verificar integridade do download",
+mostre `shasum -a 256 ~/Downloads/SuperNotes-VERSAO.dmg` com o checksum esperado, lido do
+asset terminado em `.sha256`.
 
 ### 5. Detecção de sistema operacional
 
@@ -286,3 +300,6 @@ Não tente adivinhar entre Apple Silicon e Intel — o download é universal e f
 - Não invente preços, planos ou versão "Pro". O app é inteiramente gratuito.
 - Não hospede o arquivo `.dmg` no projeto do site.
 - Não use ícones ou marcas da Apple, nem o texto "Download on the Mac App Store".
+- Não copie os requisitos de sistema das páginas do Whisper PRO ou do Quick Cutter: o
+  Super Notes roda a partir do macOS 14 e funciona em Intel, o que é diferente deles.
+- Não crie um header, um footer ou um seletor de idioma novos — use os que já existem.

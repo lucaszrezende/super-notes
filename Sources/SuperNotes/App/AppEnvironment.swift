@@ -38,6 +38,7 @@ final class AppEnvironment: ObservableObject {
 
     private var cancellables = Set<AnyCancellable>()
     private var toastDismissTask: Task<Void, Never>?
+    private var updateTimer: Timer?
 
     init() {
         let settingsStore = SettingsStore()
@@ -131,6 +132,8 @@ final class AppEnvironment: ObservableObject {
         installHotkeys()
         if settingsStore.settings.checkForUpdates {
             await updateChecker.checkInBackground()
+            presentUpdateIfNeeded()
+            startUpdateTimer()
         }
         await audioArchive.pruneExpired()
         Log.info("bootstrap concluído — \(noteStore.notes.count) notas")
@@ -155,6 +158,34 @@ final class AppEnvironment: ObservableObject {
                 action: { [weak self] in Task { @MainActor in await self?.capture.captureSelectedText() } }
             )
         }
+    }
+
+    /// Avisa sobre versão nova sem atropelar a primeira execução: quem acabou
+    /// de instalar não deve receber um "atualize" antes de configurar o app.
+    func presentUpdateIfNeeded() {
+        guard settingsStore.settings.hasCompletedOnboarding else { return }
+        guard !OnboardingWindowController.shared.isVisible else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self else { return }
+            UpdatePromptController.shared.presentIfNeeded(
+                checker: self.updateChecker, settings: self.settingsStore
+            )
+        }
+    }
+
+    /// Reverifica enquanto o app fica aberto — muita gente deixa rodando por
+    /// semanas, e sem isso só saberia da atualização ao reiniciar.
+    private func startUpdateTimer() {
+        updateTimer?.invalidate()
+        let timer = Timer.scheduledTimer(withTimeInterval: 6 * 60 * 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.settingsStore.settings.checkForUpdates else { return }
+                await self.updateChecker.checkInBackground()
+                self.presentUpdateIfNeeded()
+            }
+        }
+        timer.tolerance = 15 * 60
+        updateTimer = timer
     }
 
     func show(_ toast: Toast) {

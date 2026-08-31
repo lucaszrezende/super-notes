@@ -1854,6 +1854,7 @@ private struct AboutSettingsTab: View {
                 HStack(spacing: Theme.spacingS) {
                     AsyncButton("Verificar agora", systemImage: "arrow.clockwise") {
                         let hasUpdate = await updater.checkNow()
+                    UpdatePromptController.shared.presentResult(checker: updater)
                         lastCheckMessage = hasUpdate
                             ? nil
                             : "Você já está na versão mais recente (\(AppInfo.version))."

@@ -23,7 +23,10 @@ final class UpdateChecker: ObservableObject {
         static let notes = "supernotes.update.notes"
     }
 
-    private static let cacheInterval: TimeInterval = 24 * 60 * 60
+    /// 6 h: uma versão publicada de manhã chega ao usuário no mesmo dia, e
+    /// 4 requisições diárias são irrisórias frente ao limite anônimo do GitHub
+    /// (60 por hora por IP).
+    private static let cacheInterval: TimeInterval = 6 * 60 * 60
 
     init(settings: SettingsStore) {
         self.settings = settings

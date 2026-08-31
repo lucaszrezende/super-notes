@@ -78,27 +78,15 @@ private struct RootWindowView: View {
     @EnvironmentObject private var env: AppEnvironment
     @Environment(\.openWindow) private var openWindow
 
-    private var onboardingBinding: Binding<Bool> {
-        Binding(
-            get: { env.showOnboarding },
-            // Mesma armadilha do menuBarIconBinding: escrever o mesmo valor
-            // realimenta o objectWillChange e reavalia a cena sem parar.
-            set: { newValue in
-                guard newValue != env.showOnboarding else { return }
-                env.showOnboarding = newValue
-            }
-        )
-    }
 
     var body: some View {
         MainWindowView()
             .frame(minWidth: 900, minHeight: 600)
-            .sheet(isPresented: onboardingBinding) {
-                OnboardingView()
-                    .environmentObject(env)
-            }
             .onAppear {
-                env.presentOnboardingIfNeeded()
+                // A introdução NÃO é disparada daqui: criar uma NSWindow e
+                // chamar NSApp.activate no meio do ciclo de atualização do
+                // SwiftUI colapsa o layout das janelas (viram só a barra de
+                // título). Quem dispara é o AppDelegate, depois do bootstrap.
                 // Só a SwiftUI sabe recriar uma janela de WindowGroup fechada;
                 // guardamos a ação para o AppKit (dock, notificações) usar.
                 MainWindowOpener.register { openWindow(id: SuperNotesApp.mainWindowID) }

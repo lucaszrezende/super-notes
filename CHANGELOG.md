@@ -3,6 +3,18 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [1.0.2] — 2026-08-31
+
+### Corrigido
+- **A introdução nunca era exibida.** A folha (`.sheet`) da raiz do `WindowGroup` tinha o
+  conteúdo construído — o `onAppear` disparava — mas nunca chegava à tela, e adiar a
+  apresentação não resolveu. Agora o assistente abre numa `NSWindow` própria, o que
+  também é melhor: tem título, é redimensionável e não bloqueia a janela principal.
+- **Janelas colapsavam para 1728×33** (só a barra de título) quando a introdução era
+  criada de dentro do `onAppear`. Criar uma `NSWindow` e chamar `NSApp.activate` no meio
+  do ciclo de atualização do SwiftUI destrói o layout das janelas existentes. A
+  apresentação passou para o `AppDelegate`, depois do bootstrap.
+
 ## [1.0.1] — 2026-08-31
 
 Correções encontradas abrindo o app de verdade pela primeira vez.

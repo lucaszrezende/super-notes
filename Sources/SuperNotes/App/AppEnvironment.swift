@@ -184,19 +184,30 @@ final class AppEnvironment: ObservableObject {
     /// Apresentar durante o primeiro render faz a folha ser construída e
     /// descartada em silêncio — o conteúdo roda o onAppear e nada aparece.
     func presentOnboardingIfNeeded() {
-        guard !settingsStore.settings.hasCompletedOnboarding, !showOnboarding else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+        guard !settingsStore.settings.hasCompletedOnboarding else { return }
+        guard !OnboardingWindowController.shared.isVisible else { return }
+        // Fora do ciclo de atualização do SwiftUI: criar uma NSWindow durante
+        // um `body`/`onAppear` colapsa o layout das janelas já existentes.
+        DispatchQueue.main.async { [weak self] in
             guard let self,
                   !self.settingsStore.settings.hasCompletedOnboarding,
-                  !self.showOnboarding else { return }
+                  !OnboardingWindowController.shared.isVisible else { return }
             self.showOnboarding = true
+            OnboardingWindowController.shared.show(env: self)
         }
+    }
+
+    /// Reabrir a introdução a partir dos Ajustes.
+    func presentOnboarding() {
+        showOnboarding = true
+        OnboardingWindowController.shared.show(env: self)
     }
 
     func completeOnboarding() {
         settingsStore.settings.hasCompletedOnboarding = true
         settingsStore.saveNow()
         showOnboarding = false
+        OnboardingWindowController.shared.close()
     }
 }
 

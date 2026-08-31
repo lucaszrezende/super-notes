@@ -89,6 +89,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // nem depende de permissão concedida.
         Task { @MainActor in
             await environment.bootstrap()
+            // Depois do bootstrap e fora de qualquer atualização de view:
+            // a primeira execução abre o assistente de configuração.
+            environment.presentOnboardingIfNeeded()
             self.applySettings(environment.settingsStore.settings, environment: environment)
         }
     }

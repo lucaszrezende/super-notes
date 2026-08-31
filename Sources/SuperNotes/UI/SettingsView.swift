@@ -1946,7 +1946,7 @@ private struct AboutSettingsTab: View {
 
                 Divider()
 
-                Button("Rever a introdução") { env.showOnboarding = true }
+                Button("Rever a introdução") { env.presentOnboarding() }
                     .buttonStyle(.link)
             }
 

@@ -95,7 +95,11 @@ final class AppEnvironment: ObservableObject {
         self.updateChecker = updateChecker
         self.capture = capture
 
-        self.showOnboarding = !settingsStore.settings.hasCompletedOnboarding
+        // NÃO apresentar aqui: no primeiro render a NSWindow do WindowGroup
+        // ainda não existe de verdade, e uma folha apresentada nesse instante é
+        // construída mas nunca chega à tela. Quem dispara é
+        // `presentOnboardingIfNeeded()`, chamado do onAppear da janela.
+        self.showOnboarding = false
         wireUp()
     }
 
@@ -174,6 +178,19 @@ final class AppEnvironment: ObservableObject {
         if let tab { selectedTab = tab }
         NSApp.activate(ignoringOtherApps: true)
         NotificationCenter.default.post(name: .superNotesOpenMainWindow, object: nil)
+    }
+
+    /// Apresenta a introdução no ciclo seguinte ao surgimento da janela.
+    /// Apresentar durante o primeiro render faz a folha ser construída e
+    /// descartada em silêncio — o conteúdo roda o onAppear e nada aparece.
+    func presentOnboardingIfNeeded() {
+        guard !settingsStore.settings.hasCompletedOnboarding, !showOnboarding else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self,
+                  !self.settingsStore.settings.hasCompletedOnboarding,
+                  !self.showOnboarding else { return }
+            self.showOnboarding = true
+        }
     }
 
     func completeOnboarding() {

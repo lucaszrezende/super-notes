@@ -53,6 +53,13 @@ struct SuperNotesApp: App {
         Binding(
             get: { env.settingsStore.settings.showMenuBarIcon },
             set: { newValue in
+                // O MenuBarExtra reescreve este binding a cada atualização de
+                // cena, com o MESMO valor. Sem o guard, cada escrita dispara o
+                // objectWillChange do SettingsStore, que o AppEnvironment
+                // republica, que reavalia a cena, que escreve de novo: laço
+                // infinito que estoura a pilha (EXC_BAD_ACCESS no guard de
+                // stack). O setter precisa ser idempotente.
+                guard newValue != env.settingsStore.settings.showMenuBarIcon else { return }
                 // Nunca deixe o usuário sem nenhum ponto de acesso ao app.
                 if !newValue && env.settingsStore.settings.hideDockIcon {
                     env.settingsStore.settings.hideDockIcon = false
@@ -72,7 +79,15 @@ private struct RootWindowView: View {
     @Environment(\.openWindow) private var openWindow
 
     private var onboardingBinding: Binding<Bool> {
-        Binding(get: { env.showOnboarding }, set: { env.showOnboarding = $0 })
+        Binding(
+            get: { env.showOnboarding },
+            // Mesma armadilha do menuBarIconBinding: escrever o mesmo valor
+            // realimenta o objectWillChange e reavalia a cena sem parar.
+            set: { newValue in
+                guard newValue != env.showOnboarding else { return }
+                env.showOnboarding = newValue
+            }
+        )
     }
 
     var body: some View {
@@ -83,6 +98,7 @@ private struct RootWindowView: View {
                     .environmentObject(env)
             }
             .onAppear {
+                env.presentOnboardingIfNeeded()
                 // Só a SwiftUI sabe recriar uma janela de WindowGroup fechada;
                 // guardamos a ação para o AppKit (dock, notificações) usar.
                 MainWindowOpener.register { openWindow(id: SuperNotesApp.mainWindowID) }

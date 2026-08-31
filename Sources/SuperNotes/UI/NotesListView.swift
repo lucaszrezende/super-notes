@@ -219,47 +219,59 @@ private struct NotesListContent: View {
     // MARK: Filtros
 
     private var filterBar: some View {
-        HStack(spacing: Theme.spacingS) {
-            Picker("Tipo", selection: $kindFilter) {
-                Text("Todos os tipos").tag(CaptureKind?.none)
-                Divider()
-                ForEach(CaptureKind.allCases, id: \.self) { kind in
-                    Label(NoteUI.kindLabel(kind), systemImage: kind.symbolName)
-                        .tag(CaptureKind?.some(kind))
-                }
-            }
-            .labelsHidden()
-            .frame(maxWidth: 170)
+        // Três menus + o seletor de ordenação somam ~720pt e a coluna da lista
+        // tem 380pt de mínimo: numa única linha os menus colapsam para "T...".
+        // Duas linhas, com os menus no tamanho natural (fixedSize) dentro de um
+        // scroll horizontal, garantem que nenhum rótulo seja truncado em
+        // qualquer largura de janela.
+        VStack(spacing: Theme.spacingS) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: Theme.spacingS) {
+                    Picker("Tipo", selection: $kindFilter) {
+                        Text("Todos os tipos").tag(CaptureKind?.none)
+                        Divider()
+                        ForEach(CaptureKind.allCases, id: \.self) { kind in
+                            Label(NoteUI.kindLabel(kind), systemImage: kind.symbolName)
+                                .tag(CaptureKind?.some(kind))
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .accessibilityLabel("Filtrar por tipo")
 
-            Picker("Status", selection: $statusFilter) {
-                Text("Todos os estados").tag(NoteStatus?.none)
-                Divider()
-                ForEach(NoteStatus.allCases, id: \.self) { st in
-                    Text(NoteUI.statusLabel(st)).tag(NoteStatus?.some(st))
-                }
-            }
-            .labelsHidden()
-            .frame(maxWidth: 160)
+                    Picker("Status", selection: $statusFilter) {
+                        Text("Todos os estados").tag(NoteStatus?.none)
+                        Divider()
+                        ForEach(NoteStatus.allCases, id: \.self) { st in
+                            Text(NoteUI.statusLabel(st)).tag(NoteStatus?.some(st))
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .accessibilityLabel("Filtrar por estado")
 
-            Picker("Etiqueta", selection: $tagFilter) {
-                Text("Todas as etiquetas").tag(String?.none)
-                Divider()
-                ForEach(store.allTags(), id: \.self) { tag in
-                    Text("#\(tag)").tag(String?.some(tag))
+                    Picker("Etiqueta", selection: $tagFilter) {
+                        Text("Todas as etiquetas").tag(String?.none)
+                        Divider()
+                        ForEach(store.allTags(), id: \.self) { tag in
+                            Text("#\(tag)").tag(String?.some(tag))
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .accessibilityLabel("Filtrar por etiqueta")
                 }
+                .padding(.horizontal, Theme.spacingM)
             }
-            .labelsHidden()
-            .frame(maxWidth: 170)
-
-            Spacer(minLength: Theme.spacingS)
 
             Picker("Ordenar", selection: $sort) {
                 ForEach(NotesSort.allCases) { s in Text(s.title).tag(s) }
             }
             .pickerStyle(.segmented)
-            .frame(maxWidth: 220)
+            .labelsHidden()
+            .padding(.horizontal, Theme.spacingM)
+            .accessibilityLabel("Ordenar notas")
         }
-        .padding(.horizontal, Theme.spacingM)
         .padding(.vertical, Theme.spacingS)
     }
 

@@ -53,6 +53,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         // `--self-test` precisa rodar e sair ANTES de qualquer janela existir:
         // o Makefile o executa direto do binário SwiftPM, sem bundle.
+        // Um app de captura rápida não deve participar da restauração de
+        // janelas do macOS: se ele morrer uma vez, o usuário passa a ver para
+        // sempre o alerta "foi encerrado durante a reabertura das janelas",
+        // que bloqueia a interface e não explica nada de útil.
+        UserDefaults.standard.register(defaults: ["NSQuitAlwaysKeepsWindows": false])
+
         if CommandLine.arguments.contains("--self-test") {
             let failures = SelfTest.run()
             exit(Int32(clamping: max(0, min(failures, 125))))

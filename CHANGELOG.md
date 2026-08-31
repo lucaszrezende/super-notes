@@ -3,6 +3,32 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [1.0.1] — 2026-08-31
+
+Correções encontradas abrindo o app de verdade pela primeira vez.
+
+### Corrigido
+- **Travamento por laço infinito entre cena e ajustes.** O `MenuBarExtra` reescreve o
+  binding `isInserted` a cada atualização de cena, sempre com o mesmo valor. Como o
+  setter não era idempotente, cada escrita disparava o `objectWillChange` do
+  `SettingsStore`, que o `AppEnvironment` republicava, que reavaliava a cena, que
+  escrevia de novo — recursão infinita até estourar a pilha (`EXC_BAD_ACCESS` no stack
+  guard). Qualquer mudança nos Ajustes podia derrubar o app. Os bindings de cena agora
+  ignoram escritas que não mudam o valor.
+- **Introdução nunca aparecia na primeira execução.** A folha era apresentada durante o
+  primeiro render, quando a `NSWindow` do `WindowGroup` ainda não existe de fato: o
+  conteúdo era construído e descartado em silêncio. Agora é apresentada no ciclo
+  seguinte ao surgimento da janela.
+- **Filtros da lista ilegíveis.** Os três menus e o seletor de ordenação somavam ~720 pt
+  numa coluna de 380 pt e colapsavam para "T...". Agora ficam em duas linhas, com
+  tamanho natural e rolagem horizontal.
+- **Alerta de restauração de janelas.** O app não participa mais da restauração do
+  macOS, que fazia aparecer para sempre o alerta "encerrado durante a reabertura das
+  janelas" depois de qualquer travamento.
+- `location` vindo da LLM agora descarta placeholders ("não especificado", "n/a") e
+  valores que só repetem a transcrição ou o título, que iam parar no `LOCATION:` do
+  evento no Calendário.
+
 ## [1.0.0] — 2026-08-31
 
 Primeira versão pública.
